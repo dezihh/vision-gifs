@@ -1,13 +1,14 @@
 # Vision GIFs
 
-Vision GIFs is a Home Assistant custom integration that creates
-motion-triggered GIF previews for Home Assistant events. The core is generic
-(motion, recording, GIF generation, storage); LLM Vision is an optional
-integration point through key frames and is not required.
+Vision GIFs is a Home Assistant custom integration that creates short GIF
+previews from camera recordings. The core is generic: a service records a clip
+through Home Assistant's `camera.record` service, waits for the file to become
+stable, converts it with `ffmpeg`, stores it together with a JSON manifest, and
+cleans up expired files according to a retention policy.
 
-> Status: early development skeleton. The integration currently provides the
-> Home Assistant config flow and setup/unload scaffolding only. The GIF
-> pipeline is not implemented yet.
+LLM Vision is optional. The core works without LLM Vision and without access to
+LLM Vision's `events.db`; the optional adapter only attaches a finished GIF to
+a key frame name via the `vision_gifs.attach` service.
 
 ## Installation
 
@@ -23,28 +24,168 @@ integration point through key frames and is not required.
 Copy `custom_components/vision_gifs` into your Home Assistant configuration
 directory under `custom_components/vision_gifs`, then restart Home Assistant.
 
+### Prerequisites
+
+- **`ffmpeg` must be available in the Home Assistant container** (for example
+  `/usr/bin/ffmpeg`). The integration invokes the `ffmpeg` binary directly and
+  does not install it as a Python dependency. Verify with `ffmpeg -version` in
+  the Home Assistant container before setting up the integration.
+- The configured media directory must be writable by Home Assistant. The
+  default `/media/vision_gifs` lives inside Home Assistant's media share.
+- At least one camera integration providing `camera.record` is required.
+
 ## Configuration
 
 1. Go to **Settings → Devices & services → Add integration**.
 2. Search for **Vision GIFs**.
-3. Confirm the integration name (default: `Vision GIFs`).
+3. Confirm the setup (the integration has no setup fields and uses the title
+   `Vision GIFs`).
 
 The integration is single-instance. Adding it a second time aborts with
 `already_configured`.
 
+Options are available via **Configure** on the integration entry:
+
+| Option | Default | Range / validation |
+|---|---|---|
+| `media_dir` | `/media/vision_gifs` | Absolute path, no `..` segments; `/`, `/etc`, and `/config` are rejected. |
+| `duration` | `15` | Recording duration in seconds, integer `2`–`120`. |
+| `fps` | `2` | GIF frames per second, integer `1`–`15`. |
+| `width` | `640` | GIF width in pixels, integer `160`–`1920` (height follows the aspect ratio). |
+| `retention_days` | `7` | Retention period in days, integer `1`–`90`. |
+
+Invalid option values are rejected in the options form; changing an option
+reloads the integration entry.
+
+## Services
+
+All services accept an optional response (`SupportsResponse.OPTIONAL`).
+
+### `vision_gifs.record`
+
+Record a clip from a camera and generate a GIF preview. Recordings from the same
+camera are serialized; up to two `ffmpeg` conversions run concurrently.
+
+| Field | Required | Description |
+|---|---|---|
+| `camera_entity` | yes | Camera entity ID, e.g. `camera.front`. Must match `camera.<entity>`. |
+| `duration` | no | Recording duration in seconds, integer `2`–`120`. Defaults to the configured `duration` option. |
+
+Response:
+
+```json
+{
+  "clip_id": "0b7f3c1e-2f7a-4e5c-9d38-6f1a8b2c3d4e",
+  "camera_entity": "camera.front",
+  "gif_path": "/media/vision_gifs/gifs/0b7f3c1e-2f7a-4e5c-9d38-6f1a8b2c3d4e.gif",
+  "status": "ready"
+}
+```
+
+Example automation action:
+
+```yaml
+actions:
+  - action: vision_gifs.record
+    data:
+      camera_entity: camera.front
+      duration: 10
+    response_variable: recording
+```
+
+The integration calls `camera.record` with `blocking: true`, then waits for the
+clip file to be non-empty and unchanged for 2 seconds (polling up to 60 seconds
+in total). Conversion uses the configured `duration`, `fps`, and `width` with an
+`ffmpeg` timeout of 60 seconds. Runtime failures raise `HomeAssistantError`,
+remove temporary/partial files, and do not add a manifest entry. Invalid
+service input raises `ServiceValidationError`.
+
+### `vision_gifs.attach`
+
+Attach the newest eligible finished GIF of a camera to an optional key frame
+name. A candidate must belong to the same camera, be unattached, and have
+finished within the last 180 seconds.
+
+| Field | Required | Description |
+|---|---|---|
+| `camera_entity` | yes | Camera entity whose GIF should be attached. |
+| `key_frame` | no | Optional key frame name. Only the base name is used and its stem is sanitized (`^[\w.-]+$`); the GIF is renamed to `<stem>.gif` in the GIF directory. |
+
+Response:
+
+```json
+{
+  "attached": true,
+  "gif_path": "/media/vision_gifs/gifs/doorbell.gif"
+}
+```
+
+If no candidate is found, the service returns
+`{"attached": false, "gif_path": null}` without raising an error. Repeated calls
+with the same `camera_entity` and `key_frame` are idempotent: an existing target
+file is not moved or overwritten again. Without `key_frame`, the GIF keeps its
+canonical `<clip_id>.gif` name.
+
+Example automation actions with a key frame reference:
+
+```yaml
+actions:
+  - action: vision_gifs.record
+    data:
+      camera_entity: camera.front
+    response_variable: recording
+  - action: vision_gifs.attach
+    data:
+      camera_entity: camera.front
+      key_frame: doorbell_event
+    response_variable: attachment
+```
+
+### `vision_gifs.cleanup`
+
+Run the retention cleanup immediately. The service has no fields.
+
+Response:
+
+```json
+{
+  "removed": 1
+}
+```
+
+## Storage and retention
+
+Files are stored below `media_dir`:
+
+- `<media_dir>/clips/<clip_id>.mp4` – recorded clip
+- `<media_dir>/gifs/<clip_id>.gif` – generated GIF (or `<stem>.gif` after an
+  attach with `key_frame`)
+- `<media_dir>/manifest.json` – atomic JSON manifest of all clips
+
+Retention runs hourly in the background and on every `vision_gifs.cleanup`
+call. Only files referenced by manifest entries are considered, and only paths
+that resolve inside `media_dir` with an `.mp4` or `.gif` suffix are deleted.
+Unattached entries whose `finished_at` is older than `retention_days` are
+removed together with their files. Entries with `attached: true` are protected
+from retention and are kept permanently. Foreign files in the media
+directories are never touched, and symlinks escaping `media_dir` are ignored.
+
 ## Limitations
 
-- No GIF generation, recording, or storage pipeline yet.
-- No services are registered yet.
-- No entity platforms are provided yet.
-- LLM Vision integration is planned as an optional adapter and is not required
-  for the core feature set.
+- No entity platforms are provided; the integration exposes services only.
+- No built-in motion-state trigger: call `vision_gifs.record` from your own
+  automations (motion sensor, doorbell, etc.).
+- Attached GIFs are not automatically pruned; remove them manually if needed.
+- Named key frames are only applied when the rename target stays inside the GIF
+  directory.
 
 ## LLM Vision (optional)
 
-LLM Vision support is intended to be optional. The core integration works
-without LLM Vision and without access to LLM Vision's `events.db`; any future
-adapter will only consume key-frame references.
+LLM Vision support is optional and decoupled from the core. The integration
+never reads LLM Vision's `events.db`; it only consumes key-frame names passed to
+`vision_gifs.attach`, which maps the newest eligible GIF of a camera to a
+`key_frame`-derived file name. The core recording, storage, and retention
+behavior does not require LLM Vision.
 
 ## License
 
