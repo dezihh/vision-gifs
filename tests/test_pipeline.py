@@ -451,6 +451,38 @@ async def test_record_serializes_parallel_calls_for_same_camera(
     assert (tmp_path / "gifs" / "clip-2.gif").exists()
 
 
+async def test_record_uses_injected_wall_clock_for_timestamps(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    wall_times = iter([1_700_000_000.0, 1_700_000_010.0, 1_700_000_010.0])
+    pipeline = _pipeline(
+        hass,
+        tmp_path,
+        clock,
+        uuid_factory=lambda: "clip-1",
+        wall_clock=lambda: next(wall_times),
+    )
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    await pipeline.record("camera.front")
+
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["clip-1"]
+    assert entry["created_at"] == 1_700_000_000.0
+    assert entry["finished_at"] == 1_700_000_010.0
+    assert isinstance(entry["created_at"], float)
+    assert isinstance(entry["finished_at"], float)
+
+    result = await pipeline.attach("camera.front", "doorbell")
+
+    target = tmp_path / "gifs" / "front.doorbell.gif"
+    assert result == {"attached": True, "gif_path": str(target)}
+    assert target.read_bytes() == b"GIF"
+
+
 async def test_record_runs_parallel_calls_for_different_cameras(
     hass, tmp_path: Path, monkeypatch
 ) -> None:

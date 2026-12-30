@@ -303,7 +303,7 @@ class VisionGIFsPipeline:
         clip_path = self.store.clip_path(clip_id)
         gif_path = self.store.gif_path(clip_id)
         tmp_gif_path = gif_path.with_suffix(".tmp.gif")
-        created_at = time.time()
+        created_at = self._wall_clock()
 
         try:
             await self._async_record_clip(camera_entity, duration, clip_path)
@@ -329,7 +329,7 @@ class VisionGIFsPipeline:
                 "clip_path": str(clip_path),
                 "gif_path": str(gif_path),
                 "created_at": created_at,
-                "finished_at": time.time(),
+                "finished_at": self._wall_clock(),
                 "attached": False,
                 "keyframe_stem": None,
             }
