@@ -88,6 +88,9 @@ class ManifestStore:
         for clip_id, entry in data.items():
             if not isinstance(clip_id, str) or not isinstance(entry, dict):
                 raise ManifestError("Manifest entries must be objects keyed by clip id")
+            if not _is_valid_stored_entry(entry):
+                _LOGGER.warning("Skipping malformed manifest entry %s", clip_id)
+                continue
             entries[clip_id] = entry
         return entries
 
@@ -224,7 +227,9 @@ class ManifestStore:
             if entry.get("attached") is True:
                 continue
             finished_at = entry.get("finished_at")
-            if not isinstance(finished_at, (int, float)):
+            if isinstance(finished_at, bool) or not isinstance(
+                finished_at, (int, float)
+            ):
                 continue
             if finished_at >= cutoff:
                 continue
@@ -232,9 +237,16 @@ class ManifestStore:
             expired_ids.append(clip_id)
         if not expired_ids:
             return 0
-        for clip_id in expired_ids:
-            self._entries.pop(clip_id, None)
-        self.save_sync()
+        removed_entries = {
+            clip_id: self._entries.pop(clip_id)
+            for clip_id in expired_ids
+            if clip_id in self._entries
+        }
+        try:
+            self.save_sync()
+        except Exception:
+            self._entries.update(removed_entries)
+            raise
         return len(expired_ids)
 
     async def cleanup_expired(
@@ -247,6 +259,14 @@ class ManifestStore:
             return await self.hass.async_add_executor_job(
                 self.cleanup_expired_sync, retention_days, now_ts
             )
+
+
+def _is_valid_stored_entry(entry: Mapping[str, Any]) -> bool:
+    for key in ("clip_id", "gif_path"):
+        value = entry.get(key)
+        if not isinstance(value, str) or not value:
+            return False
+    return True
 
 
 def _normalize_entry(entry: Mapping[str, Any]) -> dict[str, Any]:

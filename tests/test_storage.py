@@ -168,6 +168,59 @@ async def test_remove_save_failure_restores_entry(
     assert await store.async_list() == [original]
 
 
+async def test_cleanup_save_failure_restores_entries(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    await store.async_add(_entry("old", tmp_path, finished_at=100.0))
+
+    def failing_replace(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(storage_module.os, "replace", failing_replace)
+
+    with pytest.raises(OSError):
+        await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert {entry["clip_id"] for entry in await store.async_list()} == {"old"}
+
+
+async def test_cleanup_skips_boolean_finished_at(hass, tmp_path: Path) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    await store.async_add(_entry("bool-ts", tmp_path, finished_at=True))
+
+    removed = await store.cleanup_expired(7, now_ts=100_000_000.0)
+
+    assert removed == 0
+    assert {entry["clip_id"] for entry in await store.async_list()} == {"bool-ts"}
+
+
+async def test_load_skips_malformed_entries(hass, tmp_path: Path) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    valid = _entry("valid", tmp_path)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "valid": valid,
+                "no-clip-id": {"gif_path": str(tmp_path / "gifs" / "x.gif")},
+                "no-gif-path": {"clip_id": "no-gif-path"},
+                "empty-gif-path": {"clip_id": "empty", "gif_path": ""},
+                "bad-gif-path": {"clip_id": "bad", "gif_path": 5},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    await store.async_load()
+
+    assert await store.async_list() == [valid]
+
+
 async def test_load_missing_and_corrupt_manifest(hass, tmp_path: Path) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_load()

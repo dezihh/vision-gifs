@@ -104,7 +104,15 @@ async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    for bad_dir in ("relative/path", "/media/../etc", "/", "/etc", "/config"):
+    for bad_dir in (
+        "relative/path",
+        "/media/../etc",
+        "/",
+        "/etc",
+        "/etc/sub",
+        "/config",
+        "/config/sub",
+    ):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
@@ -201,7 +209,9 @@ def test_validate_media_dir() -> None:
         "/media/../etc",
         "/",
         "/etc",
+        "/etc/sub",
         "/config",
+        "/config/sub",
         None,
         5,
     ):

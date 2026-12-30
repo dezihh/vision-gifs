@@ -424,3 +424,43 @@ async def test_record_serializes_parallel_calls_for_same_camera(
     ]
     assert (tmp_path / "gifs" / "clip-1.gif").exists()
     assert (tmp_path / "gifs" / "clip-2.gif").exists()
+
+
+async def test_record_runs_parallel_calls_for_different_cameras(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    clip_ids = iter(["clip-front", "clip-back"])
+    pipeline = _pipeline(
+        hass,
+        tmp_path,
+        clock,
+        uuid_factory=lambda: next(clip_ids),
+    )
+    await pipeline.async_setup()
+
+    both_started = asyncio.Event()
+    started: list[str] = []
+
+    async def handler(call) -> None:
+        started.append(call.data["entity_id"])
+        Path(call.data["filename"]).write_bytes(b"video")
+        if len(started) == 2:
+            both_started.set()
+        await both_started.wait()
+
+    hass.services.async_register("camera", "record", handler)
+    _make_ffmpeg(monkeypatch)
+
+    results = await asyncio.gather(
+        pipeline.record("camera.front", 2),
+        pipeline.record("camera.back", 2),
+    )
+
+    assert sorted(result["clip_id"] for result in results) == [
+        "clip-back",
+        "clip-front",
+    ]
+    assert sorted(started) == ["camera.back", "camera.front"]
+    assert (tmp_path / "gifs" / "clip-front.gif").exists()
+    assert (tmp_path / "gifs" / "clip-back.gif").exists()

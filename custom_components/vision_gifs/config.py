@@ -31,7 +31,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_RETENTION_DAYS: DEFAULT_RETENTION_DAYS,
 }
 
-_FORBIDDEN_MEDIA_DIRS = {"/", "/etc", "/config"}
+_FORBIDDEN_MEDIA_DIRS = (Path("/etc"), Path("/config"))
 _KEYFRAME_STEM_RE = re.compile(r"^[\w.-]+$")
 
 
@@ -46,7 +46,9 @@ def validate_media_dir(raw: Any) -> str:
     if ".." in path.parts:
         raise ValueError("media_dir must not contain '..' segments")
     resolved = path.resolve()
-    if str(resolved) in _FORBIDDEN_MEDIA_DIRS:
+    if resolved == Path("/") or any(
+        resolved.is_relative_to(forbidden) for forbidden in _FORBIDDEN_MEDIA_DIRS
+    ):
         raise ValueError(f"media_dir {resolved} is not allowed")
     return str(resolved)
 

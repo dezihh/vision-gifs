@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -9,7 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .config import get_options
@@ -17,6 +18,7 @@ from .const import CONF_DURATION, DOMAIN
 from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
 
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = []
 SERVICE_RECORD = "record"
 SERVICE_ATTACH = "attach"
@@ -59,7 +61,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ) from err
 
     async def _async_run_retention(_now: Any = None) -> None:
-        await pipeline.cleanup()
+        try:
+            await pipeline.cleanup()
+        except HomeAssistantError as err:
+            _LOGGER.warning("Retention cleanup failed: %s", err)
 
     remove_timer = async_track_time_interval(
         hass, _async_run_retention, RETENTION_INTERVAL

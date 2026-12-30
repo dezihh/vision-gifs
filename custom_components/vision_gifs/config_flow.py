@@ -81,13 +81,16 @@ class VisionGIFsOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             try:
-                media_dir = validate_media_dir(user_input.get(CONF_MEDIA_DIR))
+                media_dir = await self.hass.async_add_executor_job(
+                    validate_media_dir, user_input.get(CONF_MEDIA_DIR)
+                )
             except ValueError:
                 errors[CONF_MEDIA_DIR] = "invalid_media_dir"
             else:
                 try:
-                    validated = options_schema(defaults)(
-                        {**user_input, CONF_MEDIA_DIR: media_dir}
+                    validated = await self.hass.async_add_executor_job(
+                        options_schema(defaults),
+                        {**user_input, CONF_MEDIA_DIR: media_dir},
                     )
                 except vol.Invalid as err:
                     field = next(

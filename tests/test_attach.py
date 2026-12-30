@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -24,7 +25,11 @@ from custom_components.vision_gifs.const import (
     CONF_RETENTION_DAYS,
     DOMAIN,
 )
-from custom_components.vision_gifs.pipeline import VisionGIFsPipeline
+from custom_components.vision_gifs.pipeline import (
+    VisionGIFsPipeline,
+    _attach_rename_sync,
+    _resolve_keyframe_target_sync,
+)
 
 
 class FakeWallClock:
@@ -271,6 +276,128 @@ async def test_attach_rename_failure_rolls_back_manifest(hass, tmp_path: Path) -
     assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == []
 
 
+def test_rename_helper_rejects_target_outside_gifs_dir(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    source = gifs_dir / "a.gif"
+    source.write_bytes(b"GIF")
+    outside = tmp_path / "outside.gif"
+
+    with pytest.raises(OSError, match="escapes"):
+        _attach_rename_sync(source, outside, gifs_dir)
+
+    assert source.exists()
+    assert not outside.exists()
+
+
+def test_rename_helper_noop_when_source_is_target(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    target = gifs_dir / "a.gif"
+    target.write_bytes(b"GIF")
+
+    _attach_rename_sync(target, target, gifs_dir)
+
+    assert target.read_bytes() == b"GIF"
+
+
+def test_resolve_keyframe_target_rejects_symlink_escape(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    outside = tmp_path / "outside.gif"
+    outside.write_bytes(b"GIF")
+    (gifs_dir / "escape.gif").symlink_to(outside)
+
+    assert _resolve_keyframe_target_sync(gifs_dir, "escape") is None
+
+
+async def test_attach_rejects_key_frame_target_symlink_escape(
+    hass, tmp_path: Path
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
+    outside = tmp_path / "outside.gif"
+    outside.write_bytes(b"OUTSIDE")
+    (tmp_path / "gifs" / "doorbell.gif").symlink_to(outside)
+
+    with pytest.raises(ServiceValidationError, match="escapes"):
+        await pipeline.attach("camera.front", "doorbell")
+
+    assert outside.read_bytes() == b"OUTSIDE"
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+
+
+async def test_attach_os_replace_failure_keeps_manifest_and_source(
+    hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
+    source = tmp_path / "gifs" / "clip-1.gif"
+
+    def failing_replace(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.pipeline.os.replace", failing_replace
+    )
+
+    with pytest.raises(HomeAssistantError, match="Could not attach GIF"):
+        await pipeline.attach("camera.front", "doorbell")
+
+    assert source.read_bytes() == b"GIF"
+    assert not (tmp_path / "gifs" / "doorbell.gif").exists()
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+    assert entry["gif_path"] == str(source)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["clip-1"]["attached"] is False
+    assert manifest["clip-1"]["gif_path"] == str(source)
+
+
+async def test_attach_ignores_malformed_manifest_entries(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "broken": {"clip_id": "broken"},
+                "empty-path": {"clip_id": "empty-path", "gif_path": ""},
+            }
+        ),
+        encoding="utf-8",
+    )
+    options = {**DEFAULT_OPTIONS, CONF_MEDIA_DIR: str(tmp_path)}
+    pipeline = VisionGIFsPipeline(hass, options, wall_clock=clock)
+    await pipeline.async_setup()
+
+    result = await pipeline.attach("camera.front", "doorbell")
+
+    assert result == {"attached": False, "gif_path": None}
+
+
+async def test_cleanup_wraps_oserror_in_home_assistant_error(
+    hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+
+    async def failing_cleanup(retention_days: int, now_ts: float | None) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.store, "cleanup_expired", failing_cleanup)
+
+    with pytest.raises(HomeAssistantError, match="Could not clean up") as excinfo:
+        await pipeline.cleanup()
+
+    assert isinstance(excinfo.value.__cause__, OSError)
+
+
 async def test_attach_concurrent_calls_only_attach_once(hass, tmp_path: Path) -> None:
     clock = FakeWallClock(50_000.0)
     pipeline = await _make_pipeline(hass, tmp_path, clock)
@@ -428,6 +555,42 @@ async def test_retention_timer_registered_and_cancelled_on_unload(
     assert not hass.services.has_service(DOMAIN, SERVICE_RECORD)
     assert not hass.services.has_service(DOMAIN, SERVICE_ATTACH)
     assert not hass.services.has_service(DOMAIN, SERVICE_CLEANUP)
+
+
+async def test_retention_timer_logs_cleanup_failure(
+    hass, tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    captured: dict = {}
+
+    def fake_track_time_interval(hass_arg, action, interval):
+        captured["action"] = action
+        return lambda: None
+
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.async_track_time_interval",
+        fake_track_time_interval,
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Vision GIFs",
+        data={},
+        options={CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    pipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
+
+    async def failing_cleanup(retention_days: int, now_ts: float | None) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.store, "cleanup_expired", failing_cleanup)
+
+    with caplog.at_level(logging.WARNING):
+        await captured["action"]()
+
+    assert "Retention cleanup failed" in caplog.text
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_services_registered_with_response_support(hass, tmp_path: Path) -> None:

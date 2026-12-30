@@ -25,7 +25,7 @@
       }
     },
     "error": {
-      "invalid_media_dir": "Media directory must be an absolute path without '..' and must not be /, /etc, or /config.",
+      "invalid_media_dir": "Media directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
       "invalid_value": "Invalid value for this option."
     }
   }

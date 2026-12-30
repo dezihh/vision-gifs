@@ -41,9 +41,31 @@ MIN_DURATION = 2
 MAX_DURATION = 120
 
 
-def _os_replace_sync(source: Path, target: Path) -> None:
-    """Atomically rename source to target on the filesystem."""
-    os.replace(source, target)
+def _resolve_keyframe_target_sync(gifs_dir: Path, stem: str) -> Path | None:
+    """Resolve a key frame target and verify it stays in the GIF directory."""
+    gifs_root = gifs_dir.resolve()
+    target = (gifs_dir / f"{stem}.gif").resolve()
+    if not target.is_relative_to(gifs_root) or target.parent != gifs_root:
+        return None
+    return target
+
+
+def _attach_rename_sync(source: Path, target: Path, gifs_dir: Path) -> None:
+    """Rename a GIF into its key frame target after path checks."""
+    gifs_root = gifs_dir.resolve()
+    resolved_source = source.resolve()
+    resolved_target = target.resolve()
+    if (
+        not resolved_target.is_relative_to(gifs_root)
+        or resolved_target.parent != gifs_root
+    ):
+        raise OSError(f"Target escapes the GIF directory: {target}")
+    if resolved_source == resolved_target:
+        return
+    if resolved_source.exists():
+        os.replace(resolved_source, resolved_target)
+    elif not resolved_target.exists():
+        raise OSError(f"Neither {source} nor {target} exists for GIF attach")
 
 
 def _file_size_sync(path: Path) -> int:
@@ -151,7 +173,7 @@ class VisionGIFsPipeline:
                 f"camera_entity must be a camera entity, got {camera_entity!r}"
             )
 
-    def _resolve_keyframe(self, key_frame: Any) -> tuple[str, Path] | None:
+    async def _async_resolve_keyframe(self, key_frame: Any) -> tuple[str, Path] | None:
         """Return the validated key frame stem and its target GIF path."""
         if key_frame is None:
             return None
@@ -159,9 +181,10 @@ class VisionGIFsPipeline:
             stem = safe_keyframe_stem(key_frame)
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
-        gifs_root = self.store.gifs_dir.resolve()
-        target = (self.store.gifs_dir / f"{stem}.gif").resolve()
-        if not target.is_relative_to(gifs_root) or target.parent != gifs_root:
+        target = await self.hass.async_add_executor_job(
+            _resolve_keyframe_target_sync, self.store.gifs_dir, stem
+        )
+        if target is None:
             raise ServiceValidationError(
                 f"key_frame target escapes the GIF directory: {key_frame!r}"
             )
@@ -174,9 +197,9 @@ class VisionGIFsPipeline:
     ) -> dict[str, Any]:
         """Attach the newest eligible GIF of a camera to a key frame name."""
         self._validate_camera_entity(camera_entity)
-        resolved_keyframe = self._resolve_keyframe(key_frame)
 
         async with self._attach_lock:
+            resolved_keyframe = await self._async_resolve_keyframe(key_frame)
             entries = await self.store.async_list()
 
             if resolved_keyframe is not None:
@@ -204,32 +227,20 @@ class VisionGIFsPipeline:
 
             stem, target = resolved_keyframe
             source = Path(candidate["gif_path"])
+            try:
+                await self.hass.async_add_executor_job(
+                    _attach_rename_sync, source, target, self.store.gifs_dir
+                )
+            except OSError as err:
+                raise HomeAssistantError(
+                    f"Could not attach GIF for {camera_entity}: {err}"
+                ) from err
             updated = await self.store.async_update(
                 candidate["clip_id"],
                 attached=True,
                 keyframe_stem=stem,
                 gif_path=str(target),
             )
-            if source.resolve() != target:
-                try:
-                    if source.exists():
-                        await self.hass.async_add_executor_job(
-                            _os_replace_sync, source, target
-                        )
-                    elif not target.exists():
-                        raise OSError(
-                            f"Neither {source} nor {target} exists for GIF attach"
-                        )
-                except OSError as err:
-                    await self.store.async_update(
-                        candidate["clip_id"],
-                        attached=False,
-                        keyframe_stem=None,
-                        gif_path=candidate["gif_path"],
-                    )
-                    raise HomeAssistantError(
-                        f"Could not attach GIF for {camera_entity}: {err}"
-                    ) from err
             return {"attached": True, "gif_path": str(updated["gif_path"])}
 
     def _select_attach_candidate(
@@ -261,7 +272,10 @@ class VisionGIFsPipeline:
     async def cleanup(self, now_ts: float | None = None) -> dict[str, Any]:
         """Run retention cleanup using the configured retention period."""
         retention_days = int(self.options[CONF_RETENTION_DAYS])
-        removed = await self.store.cleanup_expired(retention_days, now_ts)
+        try:
+            removed = await self.store.cleanup_expired(retention_days, now_ts)
+        except OSError as err:
+            raise HomeAssistantError(f"Could not clean up expired GIFs: {err}") from err
         return {"removed": removed}
 
     def _resolve_duration(self, duration: Any) -> int:
