@@ -14,9 +14,10 @@
     "step": {
       "init": {
         "title": "Vision GIFs options",
-        "description": "Configure recording, GIF generation, and retention.",
+        "description": "Configure recording, GIF generation, retention, and record buttons.",
         "data": {
           "media_dir": "Media directory",
+          "cameras": "Cameras for record buttons",
           "duration": "Recording duration (seconds)",
           "fps": "GIF frames per second",
           "width": "GIF width (pixels)",
@@ -26,7 +27,15 @@
     },
     "error": {
       "invalid_media_dir": "Media directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
-      "invalid_value": "Invalid value for this option."
+      "invalid_value": "Invalid value for this option.",
+      "invalid_cameras": "Cameras must be a list of unique camera entities such as camera.front, without duplicates."
+    }
+  },
+  "entity": {
+    "button": {
+      "record": {
+        "name": "Record {camera}"
+      }
     }
   }
 }

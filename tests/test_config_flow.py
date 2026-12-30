@@ -15,9 +15,11 @@ from custom_components.vision_gifs.config import (
     get_options,
     options_schema,
     safe_keyframe_stem,
+    validate_cameras,
     validate_media_dir,
 )
 from custom_components.vision_gifs.const import (
+    CONF_CAMERAS,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
@@ -92,6 +94,7 @@ async def test_options_flow_defaults_and_override(hass) -> None:
         CONF_FPS: 5,
         CONF_WIDTH: 800,
         CONF_RETENTION_DAYS: 14,
+        CONF_CAMERAS: ["camera.front", "camera.back"],
     }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], new_options
@@ -116,6 +119,15 @@ async def test_options_form_schema_is_frontend_serializable(hass) -> None:
     }
     assert fields[CONF_MEDIA_DIR]["type"] == "string"
     assert fields[CONF_MEDIA_DIR]["default"] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+
+    cameras_field = fields[CONF_CAMERAS]
+    assert cameras_field["required"] is False
+    assert cameras_field["default"] == []
+    entity_selector = cameras_field["selector"]["entity"]
+    assert (
+        entity_selector["domain"] == ["camera"] or entity_selector["domain"] == "camera"
+    )
+    assert entity_selector["multiple"] is True
 
     expected_ranges = {
         CONF_DURATION: (2, 120),
@@ -157,6 +169,7 @@ async def test_options_flow_accepts_frontend_number_values(hass) -> None:
         CONF_FPS: 5,
         CONF_WIDTH: 800,
         CONF_RETENTION_DAYS: 14,
+        CONF_CAMERAS: [],
     }
     for field in (CONF_DURATION, CONF_FPS, CONF_WIDTH, CONF_RETENTION_DAYS):
         assert isinstance(entry.options[field], int)
@@ -328,3 +341,118 @@ def test_get_options_merges_defaults() -> None:
     options = get_options(entry)
     assert options[CONF_FPS] == 4
     assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+
+
+async def test_options_flow_cameras_default_empty_and_can_be_cleared(hass) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={CONF_CAMERAS: ["camera.front"]},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    defaults = result["data_schema"]({})
+    assert defaults[CONF_CAMERAS] == ["camera.front"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA_DIR: "/media/vision_gifs",
+            CONF_DURATION: 15,
+            CONF_FPS: 2,
+            CONF_WIDTH: 640,
+            CONF_RETENTION_DAYS: 7,
+            CONF_CAMERAS: [],
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_CAMERAS] == []
+
+
+@pytest.mark.parametrize(
+    "bad_cameras",
+    [
+        "camera.front",
+        "camera.front,camera.back",
+        None,
+        5,
+        ["camera.front", 5],
+        [None],
+        [""],
+        ["camera.Front"],
+        ["sensor.front"],
+        ["camera."],
+        ["camera.front-door"],
+        ["camera.front", "camera.front"],
+    ],
+)
+async def test_options_flow_rejects_invalid_cameras(hass, bad_cameras) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA_DIR: "/media/vision_gifs",
+            CONF_DURATION: 15,
+            CONF_FPS: 2,
+            CONF_WIDTH: 640,
+            CONF_RETENTION_DAYS: 7,
+            CONF_CAMERAS: bad_cameras,
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_CAMERAS: "invalid_cameras"}
+    assert entry.options == {}
+
+
+def test_validate_cameras() -> None:
+    assert validate_cameras([]) == []
+    cameras = ["camera.front", "camera.back_door_2"]
+    assert validate_cameras(cameras) == cameras
+    assert validate_cameras(cameras) is not cameras
+    for bad in (
+        "camera.front",
+        "camera.front,camera.back",
+        None,
+        5,
+        ["camera.front", "camera.front"],
+        ["camera.front", 5],
+        [""],
+        ["camera.Front"],
+        ["sensor.front"],
+    ):
+        try:
+            validate_cameras(bad)
+        except ValueError:
+            pass
+        else:  # pragma: no cover - assertion helper
+            raise AssertionError(f"expected {bad!r} to be rejected")
+
+
+def test_get_options_handles_missing_or_invalid_cameras() -> None:
+    legacy = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options={CONF_FPS: 4})
+    options = get_options(legacy)
+    assert options[CONF_FPS] == 4
+    assert options[CONF_CAMERAS] == []
+
+    for bad in ("camera.front", ["sensor.front"], ["camera.front", "camera.front"], 5):
+        broken = MockConfigEntry(
+            domain=DOMAIN,
+            title=NAME,
+            data={},
+            options={CONF_CAMERAS: bad},
+        )
+        assert get_options(broken)[CONF_CAMERAS] == []
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={CONF_CAMERAS: ["camera.front"]},
+    )
+    assert get_options(entry)[CONF_CAMERAS] == ["camera.front"]

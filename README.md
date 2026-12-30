@@ -49,6 +49,7 @@ Options are available via **Configure** on the integration entry:
 | Option | Default | Range / validation |
 |---|---|---|
 | `media_dir` | `/media/vision_gifs` | Absolute path, no `..` segments; `/` and anything under `/etc` or `/config` are rejected. |
+| `cameras` | `[]` | Optional list of unique `camera.*` entity IDs (for example `camera.front`), matched by `^camera\.[a-z0-9_]+$`. Each configured camera gets a record button. |
 | `duration` | `15` | Recording duration in seconds, integer `2`–`120`. |
 | `fps` | `2` | GIF frames per second, integer `1`–`15`. |
 | `width` | `640` | GIF width in pixels, integer `160`–`1920` (height follows the aspect ratio). |
@@ -56,6 +57,18 @@ Options are available via **Configure** on the integration entry:
 
 Invalid option values are rejected in the options form; changing an option
 reloads the integration entry.
+
+## Entities
+
+For each entry in the `cameras` option, the integration creates a **Record**
+button entity (for example `button.record_front`). Pressing the button starts a
+recording of that camera using the configured `duration`, `fps`, `width`, and
+`media_dir` options. The entity exposes its camera as the `camera_entity` state
+attribute. Removed cameras lose their button after the entry reloads, and
+buttons are unavailable while the integration entry is not loaded.
+
+The `vision_gifs.record` service remains available for parameterized calls that
+override the duration or need the response payload.
 
 ## Services
 
@@ -178,7 +191,9 @@ directories are never touched, and symlinks escaping `media_dir` are ignored.
 
 ## Limitations
 
-- No entity platforms are provided; the integration exposes services only.
+- Only record buttons are provided as entities; no sensor or binary sensor
+  platforms are included. Use `vision_gifs.record` for parameterized calls and
+  service responses.
 - No built-in motion-state trigger: call `vision_gifs.record` from your own
   automations (motion sensor, doorbell, etc.).
 - Attached GIFs are not automatically pruned; remove them manually if needed.
@@ -192,6 +207,92 @@ never reads LLM Vision's `events.db`; it only consumes key-frame names passed to
 `vision_gifs.attach`, which maps the newest eligible GIF of a camera to a
 `key_frame`-derived file name. The core recording, storage, and retention
 behavior does not require LLM Vision.
+
+## Examples / Recipes
+
+The [`examples/`](examples/) directory contains ready-to-adapt automation
+examples. All entity IDs, providers, and models in those files are generic
+placeholders; replace them with values from your installation. See
+[`examples/README.md`](examples/README.md) for the overview.
+
+### Direct variant
+
+Trigger `vision_gifs.record` from your own motion sensor or doorbell automation
+and store the response in a variable. The response's `gif_path` can be included
+in an optional notification using your own notify action:
+
+```yaml
+actions:
+  - action: vision_gifs.record
+    data:
+      camera_entity: camera.front_door
+      duration: 15
+    response_variable: gif_result
+    continue_on_error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {{ gif_result is defined
+             and gif_result is not none
+             and gif_result.status | default('') == 'ready'
+             and gif_result.gif_path | default('') != '' }}
+    then:
+      - action: notify.notify
+        data:
+          message: "GIF preview recorded: {{ gif_result.gif_path }}"
+```
+
+See [`examples/record-on-motion.yaml`](examples/record-on-motion.yaml) and
+[`examples/record-on-doorbell.yaml`](examples/record-on-doorbell.yaml) for
+complete automations, including the failure notification variant.
+
+### LLM Vision variant
+
+This variant is optional and requires LLM Vision to be installed and configured
+separately. It assumes an LLM Vision service call that returns a service
+response containing `key_frame` (`llmvision.stream_analyzer` or
+`llmvision.image_analyzer` with `response_variable: response`), for example:
+
+```yaml
+- action: llmvision.stream_analyzer
+  data:
+    image_entity:
+      - camera.front_door
+    provider: your_provider
+    model: your_model
+    message: Describe what happened at the front door.
+  response_variable: response
+- action: vision_gifs.attach
+  data:
+    camera_entity: camera.front_door
+    key_frame: "{{ response.key_frame }}"
+  response_variable: gif_attachment
+```
+
+The same call can be placed in the `additional_actions` input of an LLM Vision
+blueprint. `vision_gifs.record` must have run for the same camera first: the
+attach window is 180 seconds after the GIF finished. The integration never
+reads LLM Vision's `events.db` and does not modify LLM Vision. The adapter is
+optional; the core works without LLM Vision. See
+[`examples/llm-vision-attach.yaml`](examples/llm-vision-attach.yaml) for both
+variants.
+
+## Viewing the output
+
+No extra software is required for recording, GIF output, attach, retention,
+Media Browser access, or notifications.
+
+- **Home Assistant Media Browser:** files are stored under `media_dir`
+  (default `/media/vision_gifs`), with GIFs in `/media/vision_gifs/gifs` and
+  clips in `/media/vision_gifs/clips`. Open **Media → Local media** (or the
+  corresponding media source) to browse them. With a custom `media_dir`, browse
+  the matching location.
+- **Notifications:** include the `gif_path` returned by `vision_gifs.record`
+  in your notification message. This is optional and requires your own notify
+  action.
+- **Outlook:** a dedicated gallery card (HACS frontend plugin) is a separate
+  future work package; currently no card is included. A gallery card is only
+  optional future UI; everything listed above works without extra software.
 
 ## License
 

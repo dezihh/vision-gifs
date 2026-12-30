@@ -11,11 +11,13 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 
 from .const import (
+    CONF_CAMERAS,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
     CONF_RETENTION_DAYS,
     CONF_WIDTH,
+    DEFAULT_CAMERAS,
     DEFAULT_DURATION,
     DEFAULT_FPS,
     DEFAULT_MEDIA_DIR,
@@ -29,10 +31,12 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_FPS: DEFAULT_FPS,
     CONF_WIDTH: DEFAULT_WIDTH,
     CONF_RETENTION_DAYS: DEFAULT_RETENTION_DAYS,
+    CONF_CAMERAS: list(DEFAULT_CAMERAS),
 }
 
 _FORBIDDEN_MEDIA_DIRS = (Path("/etc"), Path("/config"))
 _KEYFRAME_STEM_RE = re.compile(r"^[\w.-]+$")
+_CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 
 
 def validate_media_dir(raw: Any) -> str:
@@ -60,6 +64,22 @@ def validate_int(value: Any) -> int:
     return value
 
 
+def validate_cameras(raw: Any) -> list[str]:
+    """Validate a configured list of camera entity IDs."""
+    if not isinstance(raw, list):
+        raise ValueError("cameras must be a list of camera entity IDs")
+    cameras: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item or not _CAMERA_ENTITY_RE.match(item):
+            raise ValueError(f"Invalid camera entity: {item!r}")
+        if item in seen:
+            raise ValueError(f"Duplicate camera entity: {item!r}")
+        seen.add(item)
+        cameras.append(item)
+    return cameras
+
+
 def safe_keyframe_stem(key_frame: str) -> str:
     """Derive a safe file stem from a key_frame value."""
     if not isinstance(key_frame, str):
@@ -76,6 +96,13 @@ def _media_dir_field(value: Any) -> str:
         return validate_media_dir(value)
     except ValueError as err:
         raise vol.Invalid("invalid_media_dir") from err
+
+
+def _cameras_field(value: Any) -> list[str]:
+    try:
+        return validate_cameras(value)
+    except ValueError as err:
+        raise vol.Invalid("invalid_cameras") from err
 
 
 def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
@@ -102,10 +129,19 @@ def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
                 CONF_RETENTION_DAYS,
                 default=defaults.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
             ): vol.All(validate_int, vol.Range(min=1, max=90)),
+            vol.Optional(
+                CONF_CAMERAS,
+                default=defaults.get(CONF_CAMERAS, DEFAULT_CAMERAS),
+            ): _cameras_field,
         }
     )
 
 
 def get_options(entry: ConfigEntry) -> dict[str, Any]:
     """Return effective options for a config entry."""
-    return {**DEFAULT_OPTIONS, **dict(entry.options)}
+    options = {**DEFAULT_OPTIONS, **dict(entry.options)}
+    try:
+        options[CONF_CAMERAS] = validate_cameras(options.get(CONF_CAMERAS))
+    except ValueError:
+        options[CONF_CAMERAS] = list(DEFAULT_CAMERAS)
+    return options
