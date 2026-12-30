@@ -1,2 +1,22 @@
-# Services for Vision GIFs will be added with the MVP pipeline.
-{}
+record:
+  name: Record clip
+  description: Record a clip from a camera and generate a GIF preview.
+  fields:
+    camera_entity:
+      name: Camera
+      description: Camera entity to record from.
+      required: true
+      selector:
+        entity:
+          domain: camera
+          multiple: false
+    duration:
+      name: Duration
+      description: Recording duration in seconds (2-120). Defaults to the configured duration.
+      required: false
+      selector:
+        number:
+          min: 2
+          max: 120
+          unit_of_measurement: seconds
+          mode: box

@@ -1,0 +1,381 @@
+"""Tests for the Vision GIFs recording pipeline."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
+from custom_components.vision_gifs.config import DEFAULT_OPTIONS
+from custom_components.vision_gifs.const import CONF_DURATION, CONF_MEDIA_DIR
+from custom_components.vision_gifs.ffmpeg import FFmpegError
+from custom_components.vision_gifs.pipeline import VisionGIFsPipeline
+
+
+class FakeClock:
+    """Deterministic monotonic clock with an async sleep that advances it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.delays: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+        self.now += delay
+
+
+class FakeProcess:
+    """Minimal subprocess double for ffmpeg."""
+
+    def __init__(
+        self,
+        *,
+        returncode: int = 0,
+        stderr: bytes = b"",
+        produce_output: bool = True,
+    ) -> None:
+        self.returncode = returncode
+        self.stderr = stderr
+        self.produce_output = produce_output
+        self.output_path: str | None = None
+
+    def kill(self) -> None:
+        pass
+
+    def terminate(self) -> None:
+        pass
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        if self.produce_output and self.output_path is not None:
+            Path(self.output_path).write_bytes(b"GIF")
+        return b"", self.stderr
+
+
+def _make_ffmpeg(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    returncode: int = 0,
+    stderr: bytes = b"",
+    produce_output: bool = True,
+) -> list:
+    calls: list = []
+
+    async def fake_exec(*args, **kwargs):
+        proc = FakeProcess(
+            returncode=returncode,
+            stderr=stderr,
+            produce_output=produce_output,
+        )
+        if produce_output:
+            proc.output_path = args[-1]
+        calls.append((args, kwargs))
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    return calls
+
+
+def _pipeline(
+    hass,
+    tmp_path: Path,
+    clock: FakeClock,
+    **kwargs,
+) -> VisionGIFsPipeline:
+    options = {**DEFAULT_OPTIONS, CONF_MEDIA_DIR: str(tmp_path)}
+    return VisionGIFsPipeline(
+        hass,
+        options,
+        clock=clock,
+        sleep=clock.sleep,
+        **kwargs,
+    )
+
+
+def _register_camera_record(hass, handler) -> list[dict]:
+    calls: list[dict] = []
+
+    async def wrapper(call) -> None:
+        calls.append(dict(call.data))
+        await handler(call)
+
+    hass.services.async_register("camera", "record", wrapper)
+    return calls
+
+
+async def _write_clip(call) -> None:
+    Path(call.data["filename"]).write_bytes(b"video")
+
+
+async def test_record_happy_path(hass, tmp_path: Path, monkeypatch) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock, uuid_factory=lambda: "clip-1")
+    await pipeline.async_setup()
+    recorded = _register_camera_record(hass, _write_clip)
+    ffmpeg_calls = _make_ffmpeg(monkeypatch)
+
+    result = await pipeline.record("camera.front")
+
+    clip_path = tmp_path / "clips" / "clip-1.mp4"
+    gif_path = tmp_path / "gifs" / "clip-1.gif"
+    assert result == {
+        "clip_id": "clip-1",
+        "camera_entity": "camera.front",
+        "gif_path": str(gif_path),
+        "status": "ready",
+    }
+    assert recorded == [
+        {
+            "entity_id": "camera.front",
+            "filename": str(clip_path),
+            "duration": DEFAULT_OPTIONS[CONF_DURATION],
+        }
+    ]
+    assert clip_path.read_bytes() == b"video"
+    assert gif_path.read_bytes() == b"GIF"
+    assert not (tmp_path / "gifs" / "clip-1.tmp.gif").exists()
+
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest == {
+        "clip-1": {
+            "clip_id": "clip-1",
+            "camera_entity": "camera.front",
+            "clip_path": str(clip_path),
+            "gif_path": str(gif_path),
+            "created_at": manifest["clip-1"]["created_at"],
+            "finished_at": manifest["clip-1"]["finished_at"],
+            "attached": False,
+            "keyframe_stem": None,
+        }
+    }
+    assert isinstance(manifest["clip-1"]["created_at"], float)
+    assert isinstance(manifest["clip-1"]["finished_at"], float)
+    assert len(ffmpeg_calls) == 1
+    argv, kwargs = ffmpeg_calls[0]
+    assert argv[0] == "ffmpeg"
+    assert argv[-1] == str(tmp_path / "gifs" / "clip-1.tmp.gif")
+    assert "shell" not in kwargs
+    assert clock.now == 2.0
+    assert clock.delays == [0.5, 0.5, 0.5, 0.5]
+
+
+async def test_record_timeout_while_polling_stability(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(
+        hass,
+        tmp_path,
+        clock,
+        stable_timeout=1.0,
+        stable_duration=2.0,
+        poll_interval=0.5,
+    )
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, TimeoutError)
+    assert "did not stabilize" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_missing_clip_file_raises_and_cleans_up(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock, stable_timeout=1.0)
+    await pipeline.async_setup()
+
+    async def do_not_record(call) -> None:
+        return None
+
+    _register_camera_record(hass, do_not_record)
+    _make_ffmpeg(monkeypatch)
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, TimeoutError)
+    assert "not created or remained empty" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_empty_clip_file_raises_and_cleans_up(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock, stable_timeout=1.0)
+    await pipeline.async_setup()
+
+    async def write_empty(call) -> None:
+        Path(call.data["filename"]).write_bytes(b"")
+
+    _register_camera_record(hass, write_empty)
+    _make_ffmpeg(monkeypatch)
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, TimeoutError)
+    assert "not created or remained empty" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_ffmpeg_error_cleans_up_without_manifest_entry(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(
+        monkeypatch,
+        returncode=1,
+        stderr=b"conversion exploded",
+        produce_output=False,
+    )
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, FFmpegError)
+    assert "conversion exploded" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert not (tmp_path / "manifest.json").exists()
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_camera_service_error_cleans_up(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+
+    async def fail(call) -> None:
+        raise HomeAssistantError("camera offline")
+
+    _register_camera_record(hass, fail)
+    _make_ffmpeg(monkeypatch)
+
+    with pytest.raises(HomeAssistantError, match="camera offline"):
+        await pipeline.record("camera.front", 2)
+
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_validates_camera_entity_before_any_side_effect(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+    recorded = _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    for invalid in ("sensor.front", "camera", "camera.", "", 5, None):
+        with pytest.raises(ServiceValidationError):
+            await pipeline.record(invalid)
+
+    assert recorded == []
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_validates_duration_before_any_side_effect(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+    recorded = _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    for invalid in (1, 121, 2.5, True, "5"):
+        with pytest.raises(ServiceValidationError):
+            await pipeline.record("camera.front", invalid)
+
+    assert recorded == []
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_serializes_parallel_calls_for_same_camera(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    clip_ids = iter(["clip-1", "clip-2"])
+    pipeline = _pipeline(
+        hass,
+        tmp_path,
+        clock,
+        uuid_factory=lambda: next(clip_ids),
+    )
+    await pipeline.async_setup()
+
+    events: list[tuple[str, int]] = []
+    call_count = 0
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def handler(call) -> None:
+        nonlocal call_count
+        call_count += 1
+        index = call_count
+        events.append(("start", index))
+        Path(call.data["filename"]).write_bytes(b"video")
+        if index == 1:
+            first_started.set()
+            await release_first.wait()
+        events.append(("end", index))
+
+    hass.services.async_register("camera", "record", handler)
+    _make_ffmpeg(monkeypatch)
+
+    task1 = asyncio.create_task(pipeline.record("camera.front", 2))
+    await first_started.wait()
+
+    second_started = asyncio.Event()
+
+    async def run_second() -> dict:
+        second_started.set()
+        return await pipeline.record("camera.front", 2)
+
+    task2 = asyncio.create_task(run_second())
+    await second_started.wait()
+
+    assert call_count == 1
+    release_first.set()
+
+    result1, result2 = await asyncio.gather(task1, task2)
+
+    assert result1["clip_id"] == "clip-1"
+    assert result2["clip_id"] == "clip-2"
+    assert events == [
+        ("start", 1),
+        ("end", 1),
+        ("start", 2),
+        ("end", 2),
+    ]
+    assert (tmp_path / "gifs" / "clip-1.gif").exists()
+    assert (tmp_path / "gifs" / "clip-2.gif").exists()
