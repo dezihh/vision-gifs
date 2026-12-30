@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import probatio
 import pytest
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vision_gifs.config import (
@@ -99,6 +101,68 @@ async def test_options_flow_defaults_and_override(hass) -> None:
     assert get_options(entry) == new_options
 
 
+async def test_options_form_schema_is_frontend_serializable(hass) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    fields = {
+        field["name"]: field
+        for field in probatio.to_field_list(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    }
+    assert fields[CONF_MEDIA_DIR]["type"] == "string"
+    assert fields[CONF_MEDIA_DIR]["default"] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+
+    expected_ranges = {
+        CONF_DURATION: (2, 120),
+        CONF_FPS: (1, 15),
+        CONF_WIDTH: (160, 1920),
+        CONF_RETENTION_DAYS: (1, 90),
+    }
+    for field, (minimum, maximum) in expected_ranges.items():
+        serialized = fields[field]
+        assert serialized["required"] is True
+        assert serialized["default"] == DEFAULT_OPTIONS[field]
+        number = serialized["selector"]["number"]
+        assert number["mode"] == "box"
+        assert number["min"] == minimum
+        assert number["max"] == maximum
+        assert number["step"] == 1
+
+
+async def test_options_flow_accepts_frontend_number_values(hass) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA_DIR: "/media/vision_gifs",
+            CONF_DURATION: 30.0,
+            CONF_FPS: 5.0,
+            CONF_WIDTH: 800.0,
+            CONF_RETENTION_DAYS: 14.0,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_DURATION: 30,
+        CONF_FPS: 5,
+        CONF_WIDTH: 800,
+        CONF_RETENTION_DAYS: 14,
+    }
+    for field in (CONF_DURATION, CONF_FPS, CONF_WIDTH, CONF_RETENTION_DAYS):
+        assert isinstance(entry.options[field], int)
+        assert not isinstance(entry.options[field], bool)
+
+
 async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
     entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
     entry.add_to_hass(hass)
@@ -169,6 +233,8 @@ async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
         (CONF_DURATION, 121),
         (CONF_DURATION, 2.5),
         (CONF_DURATION, "3"),
+        (CONF_DURATION, "15"),
+        (CONF_DURATION, "abc"),
         (CONF_DURATION, True),
         (CONF_FPS, 0),
         (CONF_FPS, 16),

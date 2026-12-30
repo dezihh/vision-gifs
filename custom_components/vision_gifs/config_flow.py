@@ -12,6 +12,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 
 from .config import get_options, options_schema, validate_media_dir
 from .const import (
@@ -54,24 +55,60 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
         return VisionGIFsOptionsFlow()
 
 
-def _passthrough(value: Any) -> Any:
-    """Pass form input through so options_schema can validate it strictly."""
-    return value
+_NUMERIC_FIELDS = (CONF_DURATION, CONF_FPS, CONF_WIDTH, CONF_RETENTION_DAYS)
+_NUMBER_RANGES: dict[str, tuple[int, int]] = {
+    CONF_DURATION: (2, 120),
+    CONF_FPS: (1, 15),
+    CONF_WIDTH: (160, 1920),
+    CONF_RETENTION_DAYS: (1, 90),
+}
+
+
+class _FormNumberSelector(selector.NumberSelector):
+    """Number selector that only describes the field to the frontend.
+
+    The flow manager validates the form schema before the step handler runs.
+    Strict validation stays in ``options_schema`` so invalid input keeps the
+    per-field ``invalid_value`` error path instead of aborting schema
+    validation.
+    """
+
+    def __call__(self, data: Any) -> Any:
+        """Return the raw value for validation in the step handler."""
+        return data
+
+
+def _number_selector(field: str) -> _FormNumberSelector:
+    """Return a frontend-serializable number selector for an options field."""
+    minimum, maximum = _NUMBER_RANGES[field]
+    return _FormNumberSelector(
+        selector.NumberSelectorConfig(
+            mode=selector.NumberSelectorMode.BOX,
+            min=minimum,
+            max=maximum,
+            step=1,
+        )
+    )
 
 
 def _form_schema(values: dict[str, Any]) -> vol.Schema:
-    """Return a permissive schema for displaying option defaults."""
-    return vol.Schema(
-        {
-            vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
-            vol.Required(CONF_DURATION, default=values[CONF_DURATION]): _passthrough,
-            vol.Required(CONF_FPS, default=values[CONF_FPS]): _passthrough,
-            vol.Required(CONF_WIDTH, default=values[CONF_WIDTH]): _passthrough,
-            vol.Required(
-                CONF_RETENTION_DAYS, default=values[CONF_RETENTION_DAYS]
-            ): _passthrough,
-        }
-    )
+    """Return a frontend-serializable schema for displaying option defaults."""
+    schema: dict[Any, Any] = {
+        vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
+    }
+    for field in _NUMERIC_FIELDS:
+        schema[vol.Required(field, default=values[field])] = _number_selector(field)
+    return vol.Schema(schema)
+
+
+def _normalize_number_values(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Convert integral floats from the UI selector to ints for options_schema."""
+    normalized = dict(user_input)
+    for key in _NUMERIC_FIELDS:
+        value = normalized.get(key)
+        if isinstance(value, float) and value.is_integer():
+            normalized[key] = int(value)
+    return normalized
 
 
 class VisionGIFsOptionsFlow(OptionsFlow):
@@ -83,6 +120,9 @@ class VisionGIFsOptionsFlow(OptionsFlow):
         """Manage the integration options."""
         defaults = get_options(self.config_entry)
         errors: dict[str, str] = {}
+        normalized_input = (
+            _normalize_number_values(user_input) if user_input is not None else {}
+        )
 
         if user_input is not None:
             try:
@@ -95,7 +135,7 @@ class VisionGIFsOptionsFlow(OptionsFlow):
                 try:
                     validated = await self.hass.async_add_executor_job(
                         options_schema(defaults),
-                        {**user_input, CONF_MEDIA_DIR: media_dir},
+                        {**normalized_input, CONF_MEDIA_DIR: media_dir},
                     )
                 except vol.Invalid as err:
                     field = next(
@@ -106,11 +146,12 @@ class VisionGIFsOptionsFlow(OptionsFlow):
                 else:
                     return self.async_create_entry(title="", data=validated)
 
-        values = {**defaults, **(user_input or {})}
+        values = {**defaults, **normalized_input}
         if not isinstance(values.get(CONF_MEDIA_DIR), str):
             values[CONF_MEDIA_DIR] = defaults[CONF_MEDIA_DIR]
-        for key in (CONF_DURATION, CONF_FPS, CONF_WIDTH, CONF_RETENTION_DAYS):
-            if not isinstance(values.get(key), int):
+        for key in _NUMERIC_FIELDS:
+            value = values.get(key)
+            if isinstance(value, bool) or not isinstance(value, int):
                 values[key] = defaults[key]
 
         return self.async_show_form(
