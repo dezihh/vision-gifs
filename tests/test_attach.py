@@ -68,13 +68,16 @@ async def _add_entry(
         gif_file.parent.mkdir(parents=True, exist_ok=True)
         clip_path.write_bytes(b"video")
         gif_file.write_bytes(b"GIF")
+    valid_number = isinstance(finished_at, (int, float)) and not isinstance(
+        finished_at, bool
+    )
     await pipeline.store.async_add(
         {
             "clip_id": clip_id,
             "camera_entity": camera,
             "clip_path": str(clip_path),
             "gif_path": str(gif_file),
-            "created_at": finished_at - 1,
+            "created_at": finished_at - 1 if valid_number else 0.0,
             "finished_at": finished_at,
             "attached": attached,
             "keyframe_stem": keyframe_stem,
@@ -610,3 +613,55 @@ async def test_services_registered_with_response_support(hass, tmp_path: Path) -
         SupportsResponse.OPTIONAL
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_attach_skips_invalid_and_future_finished_at(
+    hass, tmp_path: Path
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "bool-ts", finished_at=True)
+    await _add_entry(pipeline, tmp_path, "none-ts", finished_at=None)
+    await _add_entry(pipeline, tmp_path, "future", finished_at=50_001.0)
+
+    result = await pipeline.attach("camera.front", "doorbell")
+
+    assert result == {"attached": False, "gif_path": None}
+    assert not (tmp_path / "gifs" / "doorbell.gif").exists()
+    for clip_id in ("bool-ts", "none-ts", "future"):
+        entry = await pipeline.store.async_get(clip_id)
+        assert entry is not None
+        assert entry["attached"] is False
+        assert entry["keyframe_stem"] is None
+
+
+async def test_attach_window_includes_exact_boundary(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "edge", finished_at=50_000.0 - 180)
+
+    result = await pipeline.attach("camera.front", "edge")
+
+    target = tmp_path / "gifs" / "edge.gif"
+    assert result == {"attached": True, "gif_path": str(target)}
+    assert target.read_bytes() == b"GIF"
+
+
+async def test_attach_ignores_attached_entry_for_new_key_frame(
+    hass, tmp_path: Path
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "already", finished_at=49_999.0, attached=True)
+    await _add_entry(pipeline, tmp_path, "free", finished_at=49_900.0)
+
+    result = await pipeline.attach("camera.front", "newkey")
+
+    target = tmp_path / "gifs" / "newkey.gif"
+    assert result == {"attached": True, "gif_path": str(target)}
+    assert target.read_bytes() == b"GIF"
+    already = await pipeline.store.async_get("already")
+    free = await pipeline.store.async_get("free")
+    assert already is not None and already["attached"] is True
+    assert free is not None and free["attached"] is True
+    assert free["keyframe_stem"] == "newkey"

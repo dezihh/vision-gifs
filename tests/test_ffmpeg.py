@@ -256,3 +256,60 @@ async def test_run_ffmpeg_replace_failure_cleans_tmp(
 async def test_run_ffmpeg_empty_args_raises() -> None:
     with pytest.raises(FFmpegError):
         await run_ffmpeg([])
+
+
+async def test_run_ffmpeg_nonzero_exit_without_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gif = tmp_path / "clip.gif"
+    args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
+    proc = FakeProcess(returncode=2)
+    _patch_exec(monkeypatch, proc)
+
+    with pytest.raises(FFmpegError, match="exit code 2"):
+        await run_ffmpeg(args)
+
+    assert not gif.exists()
+    assert not (tmp_path / "clip.tmp.gif").exists()
+
+
+class StubbornProcess(FakeProcess):
+    """Process double that ignores terminate until it is killed."""
+
+    def __init__(self) -> None:
+        super().__init__(hang=True)
+        self._calls = 0
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        self._calls += 1
+        self.communicate_calls += 1
+        if self._calls == 1:
+            self.started.set()
+            await asyncio.Event().wait()
+        if self._calls == 2:
+            raise TimeoutError
+        return b"", b""
+
+
+async def test_run_ffmpeg_cancellation_kills_when_terminate_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gif = tmp_path / "clip.gif"
+    args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
+    proc = StubbornProcess()
+    _patch_exec(monkeypatch, proc)
+
+    task = asyncio.create_task(run_ffmpeg(args, timeout=5))
+    await proc.started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert proc.terminate_calls == 1
+    assert proc.kill_calls == 1
+    assert not gif.exists()
+    assert not (tmp_path / "clip.tmp.gif").exists()

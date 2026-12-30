@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -405,3 +406,84 @@ async def test_cleanup_does_not_follow_symlinks_outside_media_dir(
     assert removed == 1
     assert outside_file.exists()
     assert link.is_symlink()
+
+
+async def test_cleanup_keeps_entries_at_or_after_cutoff(hass, tmp_path: Path) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    now = 10_000_000.0
+    cutoff = now - 7 * DAY
+    for clip_id, finished_at in (("edge", cutoff), ("future", cutoff + DAY)):
+        store.clip_path(clip_id).write_bytes(b"clip")
+        store.gif_path(clip_id).write_bytes(b"gif")
+        await store.async_add(
+            _entry(
+                clip_id,
+                tmp_path,
+                created_at=finished_at,
+                finished_at=finished_at,
+            )
+        )
+
+    removed = await store.cleanup_expired(7, now_ts=now)
+
+    assert removed == 0
+    assert store.clip_path("edge").exists()
+    assert store.gif_path("edge").exists()
+    assert store.clip_path("future").exists()
+    assert store.gif_path("future").exists()
+    assert {entry["clip_id"] for entry in await store.async_list()} == {
+        "edge",
+        "future",
+    }
+
+
+async def test_cleanup_skips_relative_manifest_paths(hass, tmp_path: Path) -> None:
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    store = ManifestStore(hass, media_dir)
+    await store.async_ensure_dirs()
+    await store.async_add(
+        _entry(
+            "relative",
+            media_dir,
+            created_at=100.0,
+            finished_at=100.0,
+            clip_path="clips/relative.mp4",
+            gif_path="gifs/relative.gif",
+        )
+    )
+
+    removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 1
+    assert await store.async_list() == []
+
+
+async def test_cleanup_logs_unlink_error_and_removes_entry(
+    hass, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    store = ManifestStore(hass, media_dir)
+    await store.async_ensure_dirs()
+    weird_dir = store.gifs_dir / "dir.gif"
+    weird_dir.mkdir()
+    await store.async_add(
+        _entry(
+            "dir-entry",
+            media_dir,
+            created_at=100.0,
+            finished_at=100.0,
+            clip_path="",
+            gif_path=str(weird_dir),
+        )
+    )
+
+    with caplog.at_level(logging.WARNING):
+        removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 1
+    assert await store.async_list() == []
+    assert weird_dir.is_dir()
+    assert "Could not delete" in caplog.text

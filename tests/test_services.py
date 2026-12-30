@@ -13,7 +13,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.vision_gifs import SERVICE_RECORD
+from custom_components.vision_gifs import SERVICE_ATTACH, SERVICE_RECORD
 from custom_components.vision_gifs.const import (
     CONF_DURATION,
     CONF_MEDIA_DIR,
@@ -255,6 +255,33 @@ async def test_unload_ok_cancels_active_record_and_cleans_up(
     assert task.cancelled()
     assert entry.entry_id not in hass.data[DOMAIN]
     assert not hass.services.has_service(DOMAIN, SERVICE_RECORD)
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        {},
+        {"camera_entity": "sensor.front"},
+        {"camera_entity": None},
+        {"camera_entity": "camera.front", "key_frame": "bad name"},
+        {"camera_entity": "camera.front", "key_frame": ".."},
+    ],
+)
+async def test_attach_service_rejects_invalid_input(
+    hass, tmp_path: Path, service_data: dict
+) -> None:
+    entry = await _setup_entry(hass, tmp_path)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ATTACH,
+            service_data,
+            blocking=True,
+            return_response=True,
+        )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
     assert list((tmp_path / "clips").iterdir()) == []
     assert list((tmp_path / "gifs").iterdir()) == []
     assert not (tmp_path / "manifest.json").exists()
