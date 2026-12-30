@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vision_gifs import (
@@ -251,6 +251,24 @@ async def test_attach_same_key_frame_is_idempotent(hass, tmp_path: Path) -> None
     assert second == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"NEWER-GIF"
     assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == ["doorbell.gif"]
+
+
+async def test_attach_rename_failure_rolls_back_manifest(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(
+        pipeline, tmp_path, "clip-1", finished_at=49_950.0, create_files=False
+    )
+
+    with pytest.raises(HomeAssistantError, match="Could not attach GIF"):
+        await pipeline.attach("camera.front", "doorbell")
+
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+    assert entry["gif_path"] == str(tmp_path / "gifs" / "clip-1.gif")
+    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == []
 
 
 async def test_attach_concurrent_calls_only_attach_once(hass, tmp_path: Path) -> None:

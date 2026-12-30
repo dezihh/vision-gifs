@@ -282,6 +282,51 @@ async def test_record_camera_service_error_cleans_up(
     assert await pipeline.store.async_list() == []
 
 
+async def test_record_unexpected_camera_error_is_wrapped_and_cleans_up(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+
+    async def fail(call) -> None:
+        raise RuntimeError("unexpected backend failure")
+
+    _register_camera_record(hass, fail)
+    _make_ffmpeg(monkeypatch)
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
+    assert "Recording failed" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
+async def test_record_manifest_save_failure_cleans_up_files(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock, uuid_factory=lambda: "clip-1")
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    async def fail_add(entry) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.store, "async_add", fail_add)
+
+    with pytest.raises(HomeAssistantError, match="Could not save manifest entry"):
+        await pipeline.record("camera.front", 2)
+
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert await pipeline.store.async_list() == []
+
+
 async def test_record_validates_camera_entity_before_any_side_effect(
     hass, tmp_path: Path, monkeypatch
 ) -> None:

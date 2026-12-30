@@ -180,6 +180,37 @@ async def test_run_ffmpeg_missing_output_raises(
         await run_ffmpeg(args)
 
 
+class FailingProcess(FakeProcess):
+    """Process double whose first communicate call fails unexpectedly."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._first = True
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        if self._first:
+            self._first = False
+            raise RuntimeError("broken pipe")
+        return b"", b""
+
+
+async def test_run_ffmpeg_unexpected_error_kills_process_and_cleans_tmp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gif = tmp_path / "clip.gif"
+    args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
+    proc = FailingProcess()
+    _patch_exec(monkeypatch, proc)
+
+    with pytest.raises(RuntimeError, match="broken pipe"):
+        await run_ffmpeg(args)
+
+    assert proc.kill_calls == 1
+    assert not gif.exists()
+    assert not (tmp_path / "clip.tmp.gif").exists()
+
+
 async def test_run_ffmpeg_cancellation_terminates_and_cleans_tmp(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
@@ -119,23 +120,74 @@ async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
         assert entry.options == {}
 
 
-async def test_options_flow_rejects_out_of_range_value(hass) -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        (CONF_DURATION, 2),
+        (CONF_DURATION, 120),
+        (CONF_FPS, 1),
+        (CONF_FPS, 15),
+        (CONF_WIDTH, 160),
+        (CONF_WIDTH, 1920),
+        (CONF_RETENTION_DAYS, 1),
+        (CONF_RETENTION_DAYS, 90),
+    ],
+)
+async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
     entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    payload = {
+        CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_DURATION: 15,
+        CONF_FPS: 2,
+        CONF_WIDTH: 640,
+        CONF_RETENTION_DAYS: 7,
+        field: value,
+    }
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_MEDIA_DIR: "/media/vision_gifs",
-            CONF_DURATION: 0,
-            CONF_FPS: 2,
-            CONF_WIDTH: 640,
-            CONF_RETENTION_DAYS: 7,
-        },
+        result["flow_id"], payload
     )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[field] == value
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        (CONF_DURATION, 1),
+        (CONF_DURATION, 121),
+        (CONF_FPS, 0),
+        (CONF_FPS, 16),
+        (CONF_WIDTH, 159),
+        (CONF_WIDTH, 1921),
+        (CONF_RETENTION_DAYS, 0),
+        (CONF_RETENTION_DAYS, 91),
+    ],
+)
+async def test_options_flow_rejects_out_of_range_value_per_field(
+    hass, field, value
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    payload = {
+        CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_DURATION: 15,
+        CONF_FPS: 2,
+        CONF_WIDTH: 640,
+        CONF_RETENTION_DAYS: 7,
+        field: value,
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_DURATION: "invalid_value"}
+    assert result["errors"] == {field: "invalid_value"}
     assert entry.options == {}
 
 
