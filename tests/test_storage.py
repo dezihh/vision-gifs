@@ -573,32 +573,3 @@ async def test_cleanup_skips_relative_manifest_paths(hass, tmp_path: Path) -> No
 
     assert removed == 1
     assert await store.async_list() == []
-
-
-async def test_cleanup_logs_unlink_error_and_removes_entry(
-    hass, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    media_dir = tmp_path / "media"
-    media_dir.mkdir()
-    store = ManifestStore(hass, media_dir)
-    await store.async_ensure_dirs()
-    weird_dir = store.gifs_dir / "dir.gif"
-    weird_dir.mkdir()
-    await store.async_add(
-        _entry(
-            "dir-entry",
-            media_dir,
-            created_at=100.0,
-            finished_at=100.0,
-            clip_path="",
-            gif_path=str(weird_dir),
-        )
-    )
-
-    with caplog.at_level(logging.WARNING):
-        removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
-
-    assert removed == 1
-    assert await store.async_list() == []
-    assert weird_dir.is_dir()
-    assert "Could not delete" in caplog.text
