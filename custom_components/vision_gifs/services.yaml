@@ -1,2 +1,46 @@
-# Services for Vision GIFs will be added with the MVP pipeline.
-{}
+record:
+  name: Record clip
+  description: Record a clip from a camera and generate a GIF preview.
+  fields:
+    camera_entity:
+      name: Camera
+      description: Camera entity to record from.
+      required: true
+      selector:
+        entity:
+          domain: camera
+          multiple: false
+    duration:
+      name: Duration
+      description: Recording duration in seconds (2-120). Defaults to the configured duration.
+      required: false
+      selector:
+        number:
+          min: 2
+          max: 120
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+
+attach:
+  name: Attach GIF
+  description: Attach the newest eligible GIF of a camera to a key frame name.
+  fields:
+    camera_entity:
+      name: Camera
+      description: Camera entity whose GIF should be attached.
+      required: true
+      selector:
+        entity:
+          domain: camera
+          multiple: false
+    key_frame:
+      name: Key frame
+      description: Optional key frame name used as the target GIF file name (<camera_slug>.<stem>.gif).
+      required: false
+      selector:
+        text:
+
+cleanup:
+  name: Cleanup GIFs
+  description: Delete expired unattached clips and GIFs according to the retention setting.

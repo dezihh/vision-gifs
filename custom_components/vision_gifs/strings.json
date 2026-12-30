@@ -9,5 +9,24 @@
     "abort": {
       "already_configured": "Vision GIFs is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vision GIFs options",
+        "description": "Configure recording, GIF generation, and retention.",
+        "data": {
+          "media_dir": "Media directory",
+          "duration": "Recording duration (seconds)",
+          "fps": "GIF frames per second",
+          "width": "GIF width (pixels)",
+          "retention_days": "Retention (days)"
+        }
+      }
+    },
+    "error": {
+      "invalid_media_dir": "Media directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
+      "invalid_value": "Invalid value for this option."
+    }
   }
 }
