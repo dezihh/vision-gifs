@@ -261,6 +261,31 @@ async def test_record_ffmpeg_error_cleans_up_without_manifest_entry(
     assert await pipeline.store.async_list() == []
 
 
+async def test_record_missing_ffmpeg_binary_raises_home_assistant_error(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock)
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+
+    async def missing_exec(*args, **kwargs):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", missing_exec)
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await pipeline.record("camera.front", 2)
+
+    assert isinstance(excinfo.value.__cause__, FFmpegError)
+    assert isinstance(excinfo.value.__cause__.__cause__, FileNotFoundError)
+    assert "could not start ffmpeg" in str(excinfo.value)
+    assert list((tmp_path / "clips").iterdir()) == []
+    assert list((tmp_path / "gifs").iterdir()) == []
+    assert not (tmp_path / "manifest.json").exists()
+    assert await pipeline.store.async_list() == []
+
+
 async def test_record_camera_service_error_cleans_up(
     hass, tmp_path: Path, monkeypatch
 ) -> None:

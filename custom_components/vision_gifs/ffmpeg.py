@@ -86,11 +86,15 @@ async def run_ffmpeg(
     tmp_path = _tmp_gif_path(final_path)
     argv = [*args[:-1], str(tmp_path)]
 
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as err:
+        await _cleanup_tmp(tmp_path)
+        raise FFmpegError(f"could not start ffmpeg: {err}") from err
 
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
