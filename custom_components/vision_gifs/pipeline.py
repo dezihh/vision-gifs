@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 import uuid
@@ -14,11 +15,13 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .config import DEFAULT_OPTIONS
+from .config import DEFAULT_OPTIONS, safe_keyframe_stem
 from .const import (
+    ATTACH_WINDOW,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
+    CONF_RETENTION_DAYS,
     CONF_WIDTH,
     FFMPEG_TIMEOUT,
     STABLE_DURATION,
@@ -31,10 +34,16 @@ from .storage import ManifestStore
 _LOGGER = logging.getLogger(__name__)
 _CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 ATTR_CAMERA_ENTITY = "camera_entity"
+ATTR_KEY_FRAME = "key_frame"
 ATTR_FILENAME = "filename"
 ATTR_ENTITY_ID = "entity_id"
 MIN_DURATION = 2
 MAX_DURATION = 120
+
+
+def _os_replace_sync(source: Path, target: Path) -> None:
+    """Atomically rename source to target on the filesystem."""
+    os.replace(source, target)
 
 
 def _file_size_sync(path: Path) -> int:
@@ -72,6 +81,7 @@ class VisionGIFsPipeline:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         ffmpeg_timeout: float = FFMPEG_TIMEOUT,
         uuid_factory: Callable[[], str] | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         """Initialize the pipeline with effective integration options."""
         self.hass = hass
@@ -82,6 +92,8 @@ class VisionGIFsPipeline:
             hass, self.media_dir, manifest_lock=self.manifest_lock
         )
         self.ffmpeg_semaphore = asyncio.Semaphore(2)
+        self._attach_lock = asyncio.Lock()
+        self._wall_clock = wall_clock
         self._poll_interval = poll_interval
         self._stable_duration = stable_duration
         self._stable_timeout = stable_timeout
@@ -138,6 +150,119 @@ class VisionGIFsPipeline:
             raise ServiceValidationError(
                 f"camera_entity must be a camera entity, got {camera_entity!r}"
             )
+
+    def _resolve_keyframe(self, key_frame: Any) -> tuple[str, Path] | None:
+        """Return the validated key frame stem and its target GIF path."""
+        if key_frame is None:
+            return None
+        try:
+            stem = safe_keyframe_stem(key_frame)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        gifs_root = self.store.gifs_dir.resolve()
+        target = (self.store.gifs_dir / f"{stem}.gif").resolve()
+        if not target.is_relative_to(gifs_root) or target.parent != gifs_root:
+            raise ServiceValidationError(
+                f"key_frame target escapes the GIF directory: {key_frame!r}"
+            )
+        return stem, target
+
+    async def attach(
+        self,
+        camera_entity: Any,
+        key_frame: Any = None,
+    ) -> dict[str, Any]:
+        """Attach the newest eligible GIF of a camera to a key frame name."""
+        self._validate_camera_entity(camera_entity)
+        resolved_keyframe = self._resolve_keyframe(key_frame)
+
+        async with self._attach_lock:
+            entries = await self.store.async_list()
+
+            if resolved_keyframe is not None:
+                stem = resolved_keyframe[0]
+                for entry in entries:
+                    if (
+                        entry.get("attached") is True
+                        and entry.get("camera_entity") == camera_entity
+                        and entry.get("keyframe_stem") == stem
+                    ):
+                        return {
+                            "attached": True,
+                            "gif_path": entry.get("gif_path"),
+                        }
+
+            candidate = self._select_attach_candidate(entries, camera_entity)
+            if candidate is None:
+                return {"attached": False, "gif_path": None}
+
+            if resolved_keyframe is None:
+                updated = await self.store.async_update(
+                    candidate["clip_id"], attached=True
+                )
+                return {"attached": True, "gif_path": updated.get("gif_path")}
+
+            stem, target = resolved_keyframe
+            source = Path(candidate["gif_path"])
+            updated = await self.store.async_update(
+                candidate["clip_id"],
+                attached=True,
+                keyframe_stem=stem,
+                gif_path=str(target),
+            )
+            if source.resolve() != target:
+                try:
+                    if source.exists():
+                        await self.hass.async_add_executor_job(
+                            _os_replace_sync, source, target
+                        )
+                    elif not target.exists():
+                        raise OSError(
+                            f"Neither {source} nor {target} exists for GIF attach"
+                        )
+                except OSError as err:
+                    await self.store.async_update(
+                        candidate["clip_id"],
+                        attached=False,
+                        keyframe_stem=None,
+                        gif_path=candidate["gif_path"],
+                    )
+                    raise HomeAssistantError(
+                        f"Could not attach GIF for {camera_entity}: {err}"
+                    ) from err
+            return {"attached": True, "gif_path": str(updated["gif_path"])}
+
+    def _select_attach_candidate(
+        self,
+        entries: list[dict[str, Any]],
+        camera_entity: str,
+    ) -> dict[str, Any] | None:
+        now_ts = self._wall_clock()
+        best: dict[str, Any] | None = None
+        best_finished: float | None = None
+        for entry in entries:
+            if entry.get("attached") is not False:
+                continue
+            if entry.get("camera_entity") != camera_entity:
+                continue
+            finished_at = entry.get("finished_at")
+            if isinstance(finished_at, bool) or not isinstance(
+                finished_at, (int, float)
+            ):
+                continue
+            age = now_ts - finished_at
+            if age < 0 or age > ATTACH_WINDOW:
+                continue
+            if best_finished is None or finished_at > best_finished:
+                best = entry
+                best_finished = float(finished_at)
+        return best
+
+    async def cleanup(self, now_ts: float | None = None) -> dict[str, Any]:
+        """Run retention cleanup using the configured retention period."""
+        retention_days = int(self.options[CONF_RETENTION_DAYS])
+        removed = await self.store.cleanup_expired(retention_days, now_ts)
+        return {"removed": removed}
 
     def _resolve_duration(self, duration: Any) -> int:
         if duration is None:

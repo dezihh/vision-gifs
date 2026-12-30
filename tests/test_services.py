@@ -220,6 +220,7 @@ async def test_unload_failure_keeps_runtime_and_service(
     assert hass.data[DOMAIN][entry.entry_id] is runtime
     assert hass.services.has_service(DOMAIN, SERVICE_RECORD)
     shutdown.assert_not_awaited()
+    runtime["remove_timer"]()
 
 
 async def test_unload_ok_cancels_active_record_and_cleans_up(

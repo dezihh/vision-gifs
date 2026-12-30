@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -9,14 +10,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.event import async_track_time_interval
 
 from .config import get_options
 from .const import CONF_DURATION, DOMAIN
-from .pipeline import ATTR_CAMERA_ENTITY, VisionGIFsPipeline
+from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
 
 PLATFORMS: list[Platform] = []
 SERVICE_RECORD = "record"
+SERVICE_ATTACH = "attach"
+SERVICE_CLEANUP = "cleanup"
+RETENTION_INTERVAL = timedelta(hours=1)
 
 
 def _identity(value: Any) -> Any:
@@ -33,6 +38,15 @@ SERVICE_RECORD_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_ATTACH_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CAMERA_ENTITY): _identity,
+        vol.Optional(ATTR_KEY_FRAME): _identity,
+    }
+)
+
+SERVICE_CLEANUP_SCHEMA = vol.Schema({})
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Vision GIFs from a config entry."""
@@ -44,7 +58,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"Could not initialize Vision GIFs media directory: {err}"
         ) from err
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {"pipeline": pipeline}
+    async def _async_run_retention(_now: Any = None) -> None:
+        await pipeline.cleanup()
+
+    remove_timer = async_track_time_interval(
+        hass, _async_run_retention, RETENTION_INTERVAL
+    )
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
+        "pipeline": pipeline,
+        "remove_timer": remove_timer,
+    }
     _async_register_services(hass, pipeline)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -56,8 +79,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         runtime = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-        if hass.services.has_service(DOMAIN, SERVICE_RECORD):
-            hass.services.async_remove(DOMAIN, SERVICE_RECORD)
+        if runtime is not None:
+            remove_timer = runtime.get("remove_timer")
+            if remove_timer is not None:
+                remove_timer()
+        for service in (SERVICE_RECORD, SERVICE_ATTACH, SERVICE_CLEANUP):
+            if hass.services.has_service(DOMAIN, service):
+                hass.services.async_remove(DOMAIN, service)
         if runtime is not None:
             await runtime["pipeline"].async_shutdown()
     return unload_ok
@@ -70,11 +98,34 @@ def _async_register_services(hass: HomeAssistant, pipeline: VisionGIFsPipeline) 
             call.data.get(CONF_DURATION),
         )
 
+    async def _async_handle_attach(call: ServiceCall) -> dict[str, Any]:
+        return await pipeline.attach(
+            call.data.get(ATTR_CAMERA_ENTITY),
+            call.data.get(ATTR_KEY_FRAME),
+        )
+
+    async def _async_handle_cleanup(call: ServiceCall) -> dict[str, Any]:
+        return await pipeline.cleanup()
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_RECORD,
         _async_handle_record,
         schema=SERVICE_RECORD_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ATTACH,
+        _async_handle_attach,
+        schema=SERVICE_ATTACH_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CLEANUP,
+        _async_handle_cleanup,
+        schema=SERVICE_CLEANUP_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
 

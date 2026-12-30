@@ -20,3 +20,26 @@ record:
           max: 120
           unit_of_measurement: seconds
           mode: box
+
+attach:
+  name: Attach GIF
+  description: Attach the newest eligible GIF of a camera to a key frame name.
+  fields:
+    camera_entity:
+      name: Camera
+      description: Camera entity whose GIF should be attached.
+      required: true
+      selector:
+        entity:
+          domain: camera
+          multiple: false
+    key_frame:
+      name: Key frame
+      description: Optional key frame name used as the target GIF file name.
+      required: false
+      selector:
+        text:
+
+cleanup:
+  name: Cleanup GIFs
+  description: Delete expired unattached clips and GIFs according to the retention setting.
