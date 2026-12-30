@@ -233,7 +233,6 @@ class ManifestStore:
                 continue
             if finished_at >= cutoff:
                 continue
-            self._remove_entry_files(entry)
             expired_ids.append(clip_id)
         if not expired_ids:
             return 0
@@ -247,6 +246,8 @@ class ManifestStore:
         except Exception:
             self._entries.update(removed_entries)
             raise
+        for entry in removed_entries.values():
+            self._remove_entry_files(entry)
         return len(expired_ids)
 
     async def cleanup_expired(

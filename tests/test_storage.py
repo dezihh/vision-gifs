@@ -189,6 +189,66 @@ async def test_cleanup_save_failure_restores_entries(
     assert {entry["clip_id"] for entry in await store.async_list()} == {"old"}
 
 
+async def test_cleanup_save_failure_keeps_files_and_entry(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    clip = store.clip_path("old")
+    gif = store.gif_path("old")
+    clip.write_bytes(b"clip")
+    gif.write_bytes(b"gif")
+    entry = _entry("old", tmp_path, created_at=100.0, finished_at=100.0)
+    await store.async_add(entry)
+
+    def failing_save() -> None:
+        raise OSError("save failed")
+
+    monkeypatch.setattr(store, "save_sync", failing_save)
+
+    with pytest.raises(OSError, match="save failed"):
+        await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert clip.exists()
+    assert gif.exists()
+    assert await store.async_list() == [entry]
+    assert store.load_sync() == {"old": entry}
+
+
+async def test_cleanup_unlink_error_after_save_persists_removal(
+    hass,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    store = ManifestStore(hass, media_dir)
+    await store.async_ensure_dirs()
+    weird_dir = store.gifs_dir / "dir.gif"
+    weird_dir.mkdir()
+    await store.async_add(
+        _entry(
+            "dir-entry",
+            media_dir,
+            created_at=100.0,
+            finished_at=100.0,
+            clip_path="",
+            gif_path=str(weird_dir),
+        )
+    )
+
+    with caplog.at_level(logging.WARNING):
+        removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 1
+    assert weird_dir.is_dir()
+    assert await store.async_list() == []
+    assert store.load_sync() == {}
+    assert "Could not delete" in caplog.text
+
+
 async def test_cleanup_skips_boolean_finished_at(hass, tmp_path: Path) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_ensure_dirs()
