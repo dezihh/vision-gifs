@@ -14,8 +14,14 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .config import get_options, options_schema, validate_media_dir
+from .config import (
+    get_options,
+    options_schema,
+    validate_cameras,
+    validate_media_dir,
+)
 from .const import (
+    CONF_CAMERAS,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
@@ -91,10 +97,30 @@ def _number_selector(field: str) -> _FormNumberSelector:
     )
 
 
+class _FormEntitySelector(selector.EntitySelector):
+    """Entity selector that only describes the field to the frontend.
+
+    Mirrors ``_FormNumberSelector`` so strict camera validation stays in
+    ``options_schema`` and invalid input keeps the per-field error path.
+    """
+
+    def __call__(self, data: Any) -> Any:
+        """Return the raw value for validation in the step handler."""
+        return data
+
+
+def _camera_selector() -> _FormEntitySelector:
+    """Return a frontend-serializable multi-select camera selector."""
+    return _FormEntitySelector(
+        selector.EntitySelectorConfig(domain="camera", multiple=True)
+    )
+
+
 def _form_schema(values: dict[str, Any]) -> vol.Schema:
     """Return a frontend-serializable schema for displaying option defaults."""
     schema: dict[Any, Any] = {
         vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
+        vol.Optional(CONF_CAMERAS, default=values[CONF_CAMERAS]): _camera_selector(),
     }
     for field in _NUMERIC_FIELDS:
         schema[vol.Required(field, default=values[field])] = _number_selector(field)
@@ -142,7 +168,10 @@ class VisionGIFsOptionsFlow(OptionsFlow):
                         (str(part) for part in err.path if isinstance(part, str)),
                         "base",
                     )
-                    errors[field] = "invalid_value"
+                    error_key = (
+                        "invalid_cameras" if field == CONF_CAMERAS else "invalid_value"
+                    )
+                    errors[field] = error_key
                 else:
                     return self.async_create_entry(title="", data=validated)
 
@@ -153,6 +182,10 @@ class VisionGIFsOptionsFlow(OptionsFlow):
             value = values.get(key)
             if isinstance(value, bool) or not isinstance(value, int):
                 values[key] = defaults[key]
+        try:
+            values[CONF_CAMERAS] = validate_cameras(values.get(CONF_CAMERAS))
+        except ValueError:
+            values[CONF_CAMERAS] = defaults[CONF_CAMERAS]
 
         return self.async_show_form(
             step_id="init",

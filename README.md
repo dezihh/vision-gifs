@@ -49,6 +49,7 @@ Options are available via **Configure** on the integration entry:
 | Option | Default | Range / validation |
 |---|---|---|
 | `media_dir` | `/media/vision_gifs` | Absolute path, no `..` segments; `/` and anything under `/etc` or `/config` are rejected. |
+| `cameras` | `[]` | Optional list of unique `camera.*` entity IDs (for example `camera.front`), matched by `^camera\.[a-z0-9_]+$`. Each configured camera gets a record button. |
 | `duration` | `15` | Recording duration in seconds, integer `2`–`120`. |
 | `fps` | `2` | GIF frames per second, integer `1`–`15`. |
 | `width` | `640` | GIF width in pixels, integer `160`–`1920` (height follows the aspect ratio). |
