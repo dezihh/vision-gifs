@@ -97,8 +97,11 @@ The integration calls `camera.record` with `blocking: true`, then waits for the
 clip file to be non-empty and unchanged for 2 seconds (polling up to 60 seconds
 in total). Conversion uses the configured `duration`, `fps`, and `width` with an
 `ffmpeg` timeout of 60 seconds. Runtime failures raise `HomeAssistantError`,
-remove temporary/partial files, and do not add a manifest entry. Invalid
-service input raises `ServiceValidationError`.
+remove temporary/partial files, and do not add a manifest entry. Values rejected
+by the service schema (for example a non-integer or out-of-range `duration`)
+raise voluptuous `vol.Invalid`. Semantic validation errors in the service
+handler (such as an invalid `camera_entity` or `key_frame`) raise
+`ServiceValidationError`.
 
 ### `vision_gifs.attach`
 
