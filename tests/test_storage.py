@@ -498,6 +498,61 @@ async def test_cleanup_keeps_entries_at_or_after_cutoff(hass, tmp_path: Path) ->
     }
 
 
+@pytest.mark.parametrize(
+    "error",
+    [OSError("cannot resolve"), RuntimeError("symlink loop")],
+)
+async def test_cleanup_skips_paths_that_fail_resolution(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    store = ManifestStore(hass, media_dir)
+    await store.async_ensure_dirs()
+    weird = store.clips_dir / "weird.mp4"
+    weird.write_bytes(b"keep")
+    await store.async_add(
+        _entry(
+            "weird",
+            media_dir,
+            created_at=100.0,
+            finished_at=100.0,
+            clip_path=str(weird),
+            gif_path="",
+        )
+    )
+    real_resolve = Path.resolve
+
+    def failing_resolve(self, *args, **kwargs):
+        if self == weird:
+            raise error
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", failing_resolve)
+
+    removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 1
+    assert weird.exists()
+    assert await store.async_list() == []
+
+
+async def test_save_failure_ignores_tmp_cleanup_error(hass, tmp_path: Path) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    tmp_dir = tmp_path / "manifest.json.tmp"
+    tmp_dir.mkdir()
+
+    with pytest.raises(OSError):
+        await store.async_save()
+
+    assert tmp_dir.is_dir()
+    assert not store.manifest_path.exists()
+
+
 async def test_cleanup_skips_relative_manifest_paths(hass, tmp_path: Path) -> None:
     media_dir = tmp_path / "media"
     media_dir.mkdir()

@@ -333,3 +333,28 @@ async def test_run_ffmpeg_missing_binary_raises_ffmpeg_error(
     assert isinstance(excinfo.value.__cause__, FileNotFoundError)
     assert not gif.exists()
     assert not (tmp_path / "clip.tmp.gif").exists()
+
+
+async def test_run_ffmpeg_missing_binary_logs_tmp_cleanup_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    gif = tmp_path / "clip.gif"
+    args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
+    tmp_dir = tmp_path / "clip.tmp.gif"
+    tmp_dir.mkdir()
+
+    async def missing_exec(*args, **kwargs):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", missing_exec)
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(FFmpegError, match="could not start ffmpeg"),
+    ):
+        await run_ffmpeg(args)
+
+    assert tmp_dir.is_dir()
+    assert "Could not remove temporary file" in caplog.text

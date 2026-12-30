@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -481,6 +482,57 @@ async def test_record_uses_injected_wall_clock_for_timestamps(
     target = tmp_path / "gifs" / "front.doorbell.gif"
     assert result == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"GIF"
+
+
+@pytest.mark.parametrize("stable_duration", [0.0, -1.0])
+async def test_record_returns_after_first_content_poll_when_stability_disabled(
+    hass, tmp_path: Path, monkeypatch, stable_duration: float
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(
+        hass,
+        tmp_path,
+        clock,
+        stable_duration=stable_duration,
+        uuid_factory=lambda: "clip-1",
+    )
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    result = await pipeline.record("camera.front", 2)
+
+    assert result["status"] == "ready"
+    assert clock.now == 0.0
+    assert clock.delays == []
+
+
+async def test_record_cleanup_logs_unlink_error_and_keeps_path(
+    hass,
+    tmp_path: Path,
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock()
+    pipeline = _pipeline(hass, tmp_path, clock, uuid_factory=lambda: "clip-1")
+    await pipeline.async_setup()
+    tmp_dir = tmp_path / "gifs" / "clip-1.tmp.gif"
+    tmp_dir.mkdir()
+
+    async def fail(call) -> None:
+        raise HomeAssistantError("camera offline")
+
+    _register_camera_record(hass, fail)
+    _make_ffmpeg(monkeypatch)
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(HomeAssistantError, match="camera offline"),
+    ):
+        await pipeline.record("camera.front", 2)
+
+    assert tmp_dir.is_dir()
+    assert "Could not remove file" in caplog.text
 
 
 async def test_record_runs_parallel_calls_for_different_cameras(
