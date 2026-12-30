@@ -6,7 +6,6 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_NAME
 
 from .const import DOMAIN, NAME
 
@@ -24,9 +23,9 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="already_configured")
 
         if user_input is not None:
-            return self.async_create_entry(title=user_input[CONF_NAME], data={})
+            return self.async_create_entry(title=NAME, data={})
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({vol.Required(CONF_NAME, default=NAME): str}),
+            data_schema=vol.Schema({}),
         )
