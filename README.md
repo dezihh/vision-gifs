@@ -4,22 +4,11 @@
   <strong>A snapshot never tells the whole story.<br>Vision GIFs does.</strong>
 </p>
 
-<table align="center">
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/classic-snapshot.png" alt="Classic motion alert showing a single camera snapshot" width="420"><br>
-      <sub><strong>Classic alert</strong> — a single frame.<br>The moment the motion sensor fires.</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/vision-gifs-story.webp" alt="Vision GIFs: motion-triggered camera clip shown as an animated preview" width="420"><br>
-      <sub><strong>Vision GIFs</strong> — the whole story.<br>Motion → clip → animated preview.</sub>
-    </td>
-  </tr>
-</table>
-
 <p align="center">
-  <a href="docs/assets/vision-gifs-story.mp4">▶ Watch the 8-second demo (MP4)</a> &nbsp;·&nbsp;
-  <a href="docs/assets/vision-gifs-story.gif">GIF fallback</a>
+  <a href="docs/assets/vision-gifs-story.mp4">
+    <img src="docs/assets/vision-gifs-story.webp" alt="Vision GIFs: motion-triggered camera clip shown as an animated preview" width="420">
+  </a><br>
+  <sub><strong>Vision GIFs</strong> — the whole story.<br>Motion → clip → animated preview.</sub>
 </p>
 
 Vision GIFs is a Home Assistant custom integration that creates short GIF
