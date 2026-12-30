@@ -1,0 +1,48 @@
+# Vision GIFs example: record a GIF preview when a motion sensor turns on.
+#
+# All entity IDs below are generic placeholders. Replace them with the entities
+# from your own installation.
+#
+# Notes:
+# - `vision_gifs.record` blocks until the GIF has been generated. Depending on
+#   the configured duration and the CPU this can take 15-75 seconds. Recordings
+#   from the same camera are serialized by the integration, so a second trigger
+#   while a recording is running waits for the first one to finish.
+# - `mode: single` with `max_exceeded: silent` prevents overlapping runs of
+#   this automation for the same motion sensor.
+# - The notification action is optional. Remove it, or replace `notify.notify`
+#   with your notification service (for example a mobile app notify service).
+
+- alias: Record GIF preview on front door motion
+  description: Record a 15 second clip and notify when the GIF preview is ready.
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.front_door_motion
+      from: "off"
+      to: "on"
+  conditions: []
+  actions:
+    - alias: Record GIF preview
+      action: vision_gifs.record
+      data:
+        camera_entity: camera.front_door
+        duration: 15
+      response_variable: gif_result
+      continue_on_error: true
+
+    - alias: Notify when the GIF preview is ready
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and gif_result.gif_path | default('') != '' }}
+      then:
+        - alias: Send notification (replace notify.notify if needed)
+          action: notify.notify
+          data:
+            title: Front door motion
+            message: "GIF preview recorded: {{ gif_result.gif_path }}"

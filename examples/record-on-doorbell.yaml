@@ -1,0 +1,65 @@
+# Vision GIFs example: record a GIF preview when the doorbell is pressed and
+# send a notification that includes the GIF path.
+#
+# All entity IDs below are generic placeholders. Replace them with the entities
+# from your own installation.
+#
+# Notes:
+# - This example uses a `binary_sensor` doorbell entity. If your doorbell is
+#   exposed as an `event` entity (for example a button event), replace the
+#   trigger with an event trigger for that entity (`trigger: state` from
+#   `off`/unknown to `on` or the matching event type).
+# - `vision_gifs.record` blocks until the GIF is ready (typically 15-75
+#   seconds), so the notification is sent after recording completes.
+# - `gif_path` is the stored path under the integration's `media_dir`. If your
+#   notification needs a media-source URL (for example for an image preview),
+#   adapt the path to your setup (for example `/media/local/...`).
+# - The notification action is optional. Replace `notify.notify` with your
+#   notification service (for example a mobile app notify service).
+
+- alias: Record GIF preview on doorbell press
+  description: Record a 10 second clip and notify when the doorbell was pressed.
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.front_doorbell
+      from: "off"
+      to: "on"
+  conditions: []
+  actions:
+    - alias: Record GIF preview
+      action: vision_gifs.record
+      data:
+        camera_entity: camera.front_door
+        duration: 10
+      response_variable: gif_result
+      continue_on_error: true
+
+    - alias: Notify when the GIF preview is ready
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and gif_result.gif_path | default('') != '' }}
+      then:
+        - alias: Send notification (replace notify.notify if needed)
+          action: notify.notify
+          data:
+            title: Doorbell pressed
+            message: "GIF preview recorded: {{ gif_result.gif_path }}"
+
+    - alias: Notify on recording failure
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is not defined
+               or gif_result is none
+               or gif_result.status | default('') != 'ready' }}
+      then:
+        - action: notify.notify
+          data:
+            title: Doorbell pressed
+            message: "GIF preview could not be recorded."
