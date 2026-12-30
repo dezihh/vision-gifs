@@ -1,0 +1,16 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vision GIFs",
+        "description": "Set up Vision GIFs to generate motion-triggered GIF previews.",
+        "data": {
+          "name": "Name"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Vision GIFs is already configured."
+    }
+  }
+}
