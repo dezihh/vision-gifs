@@ -1,0 +1,58 @@
+"""Structure and manifest tests for the Vision GIFs integration."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+INTEGRATION = ROOT / "custom_components" / "vision_gifs"
+
+
+def _load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_manifest_has_required_keys() -> None:
+    manifest = _load_json(INTEGRATION / "manifest.json")
+    assert manifest["domain"] == "vision_gifs"
+    assert manifest["name"] == "Vision GIFs"
+    assert manifest["version"] == "0.1.0"
+    assert manifest["config_flow"] is True
+    assert manifest["codeowners"]
+    assert manifest["documentation"].startswith("https://")
+    assert manifest["issue_tracker"].startswith("https://")
+    assert manifest["iot_class"] in {
+        "assumed_state",
+        "calculated",
+        "cloud_polling",
+        "cloud_push",
+        "local_polling",
+        "local_push",
+    }
+    assert isinstance(manifest["requirements"], list)
+
+
+def test_integration_files_exist() -> None:
+    for name in (
+        "__init__.py",
+        "const.py",
+        "config_flow.py",
+        "services.yaml",
+        "strings.json",
+        "translations/en.json",
+        "brand/icon.png",
+    ):
+        assert (INTEGRATION / name).is_file(), name
+
+
+def test_strings_match_english_translation() -> None:
+    strings = _load_json(INTEGRATION / "strings.json")
+    english = _load_json(INTEGRATION / "translations" / "en.json")
+    assert strings == english
+    assert strings["config"]["abort"]["already_configured"]
+
+
+def test_hacs_manifest() -> None:
+    hacs = _load_json(ROOT / "hacs.json")
+    assert hacs["name"] == "Vision GIFs"
