@@ -5,9 +5,24 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
 
-from .const import DOMAIN, NAME
+from .config import get_options, options_schema, validate_media_dir
+from .const import (
+    CONF_DURATION,
+    CONF_FPS,
+    CONF_MEDIA_DIR,
+    CONF_RETENTION_DAYS,
+    CONF_WIDTH,
+    DOMAIN,
+    NAME,
+)
 
 
 class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -19,6 +34,8 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
         if self._async_current_entries():
             return self.async_abort(reason="already_configured")
 
@@ -28,4 +45,68 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema({}),
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> VisionGIFsOptionsFlow:
+        """Create the options flow."""
+        return VisionGIFsOptionsFlow()
+
+
+def _form_schema(values: dict[str, Any]) -> vol.Schema:
+    """Return a permissive schema for displaying option defaults."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
+            vol.Required(CONF_DURATION, default=values[CONF_DURATION]): vol.Coerce(int),
+            vol.Required(CONF_FPS, default=values[CONF_FPS]): vol.Coerce(int),
+            vol.Required(CONF_WIDTH, default=values[CONF_WIDTH]): vol.Coerce(int),
+            vol.Required(
+                CONF_RETENTION_DAYS, default=values[CONF_RETENTION_DAYS]
+            ): vol.Coerce(int),
+        }
+    )
+
+
+class VisionGIFsOptionsFlow(OptionsFlow):
+    """Handle options for Vision GIFs."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the integration options."""
+        defaults = get_options(self.config_entry)
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                media_dir = validate_media_dir(user_input.get(CONF_MEDIA_DIR))
+            except ValueError:
+                errors[CONF_MEDIA_DIR] = "invalid_media_dir"
+            else:
+                try:
+                    validated = options_schema(defaults)(
+                        {**user_input, CONF_MEDIA_DIR: media_dir}
+                    )
+                except vol.Invalid as err:
+                    field = next(
+                        (str(part) for part in err.path if isinstance(part, str)),
+                        "base",
+                    )
+                    errors[field] = "invalid_value"
+                else:
+                    return self.async_create_entry(title="", data=validated)
+
+        values = {**defaults, **(user_input or {})}
+        if not isinstance(values.get(CONF_MEDIA_DIR), str):
+            values[CONF_MEDIA_DIR] = defaults[CONF_MEDIA_DIR]
+        for key in (CONF_DURATION, CONF_FPS, CONF_WIDTH, CONF_RETENTION_DAYS):
+            if not isinstance(values.get(key), int):
+                values[key] = defaults[key]
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=_form_schema(values),
+            errors=errors,
         )
