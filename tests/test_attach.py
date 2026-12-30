@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 
@@ -293,6 +294,107 @@ def test_rename_helper_rejects_target_outside_gifs_dir(tmp_path: Path) -> None:
 
     assert source.exists()
     assert not outside.exists()
+
+
+def test_rename_helper_rejects_source_outside_gifs_dir(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    outside = tmp_path / "outside.gif"
+    outside.write_bytes(b"OUTSIDE")
+    target = gifs_dir / "a.gif"
+
+    with pytest.raises(OSError, match="escapes"):
+        _attach_rename_sync(outside, target, gifs_dir)
+
+    assert outside.read_bytes() == b"OUTSIDE"
+    assert not target.exists()
+
+
+def test_rename_helper_rejects_non_gif_source(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    source = gifs_dir / "a.png"
+    source.write_bytes(b"PNG")
+    target = gifs_dir / "b.gif"
+
+    with pytest.raises(OSError, match="not a GIF"):
+        _attach_rename_sync(source, target, gifs_dir)
+
+    assert source.read_bytes() == b"PNG"
+    assert not target.exists()
+
+
+def test_rename_helper_rejects_source_symlink_escape(tmp_path: Path) -> None:
+    gifs_dir = tmp_path / "gifs"
+    gifs_dir.mkdir()
+    outside = tmp_path / "outside.gif"
+    outside.write_bytes(b"OUTSIDE")
+    source = gifs_dir / "link.gif"
+    source.symlink_to(outside)
+    target = gifs_dir / "b.gif"
+
+    with pytest.raises(OSError, match="escapes"):
+        _attach_rename_sync(source, target, gifs_dir)
+
+    assert outside.read_bytes() == b"OUTSIDE"
+    assert source.is_symlink()
+    assert not target.exists()
+
+
+async def test_attach_rejects_source_outside_gifs_dir(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    outside = tmp_path / "outside.gif"
+    outside.write_bytes(b"OUTSIDE")
+    await _add_entry(
+        pipeline,
+        tmp_path,
+        "clip-1",
+        finished_at=49_950.0,
+        gif_path=outside,
+        create_files=False,
+    )
+
+    with pytest.raises(HomeAssistantError, match="Could not attach GIF"):
+        await pipeline.attach("camera.front", "doorbell")
+
+    assert outside.read_bytes() == b"OUTSIDE"
+    assert not (tmp_path / "gifs" / "front.doorbell.gif").exists()
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+    assert entry["gif_path"] == str(outside)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["clip-1"]["attached"] is False
+    assert manifest["clip-1"]["keyframe_stem"] is None
+    assert manifest["clip-1"]["gif_path"] == str(outside)
+
+
+async def test_attach_rejects_non_gif_source(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    source = tmp_path / "gifs" / "clip-1.png"
+    await _add_entry(
+        pipeline,
+        tmp_path,
+        "clip-1",
+        finished_at=49_950.0,
+        gif_path=source,
+        create_files=False,
+    )
+    source.write_bytes(b"PNG")
+
+    with pytest.raises(HomeAssistantError, match="Could not attach GIF"):
+        await pipeline.attach("camera.front", "doorbell")
+
+    assert source.read_bytes() == b"PNG"
+    assert not (tmp_path / "gifs" / "front.doorbell.gif").exists()
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+    assert entry["gif_path"] == str(source)
 
 
 def test_rename_helper_noop_when_source_is_target(tmp_path: Path) -> None:
@@ -712,3 +814,46 @@ async def test_attach_scopes_target_by_camera(hass, tmp_path: Path) -> None:
         "back.doorbell.gif",
         "front.doorbell.gif",
     ]
+
+
+async def test_shutdown_cancels_running_attach(
+    hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocking_rename(source, target, gifs_dir):
+        started.set()
+        try:
+            release.wait(timeout=5)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.pipeline._attach_rename_sync",
+        blocking_rename,
+    )
+
+    task = asyncio.create_task(pipeline.attach("camera.front", "doorbell"))
+    try:
+        assert await hass.async_add_executor_job(started.wait, 5)
+        await pipeline.async_shutdown()
+        assert task.cancelled()
+    finally:
+        release.set()
+        await hass.async_add_executor_job(finished.wait, 5)
+
+    assert pipeline._active_tasks == set()
+    assert not pipeline._attach_lock.locked()
+    assert not pipeline.manifest_lock.locked()
+    assert (tmp_path / "gifs" / "clip-1.gif").read_bytes() == b"GIF"
+    assert not (tmp_path / "gifs" / "front.doorbell.gif").exists()
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None

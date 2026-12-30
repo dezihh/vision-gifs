@@ -60,6 +60,11 @@ def _attach_rename_sync(source: Path, target: Path, gifs_dir: Path) -> None:
         or resolved_target.parent != gifs_root
     ):
         raise OSError(f"Target escapes the GIF directory: {target}")
+    if (
+        not resolved_source.is_relative_to(gifs_root)
+        or resolved_source.suffix.lower() != ".gif"
+    ):
+        raise OSError(f"Source escapes the GIF directory or is not a GIF: {source}")
     if resolved_source == resolved_target:
         return
     if resolved_source.exists():
@@ -132,7 +137,7 @@ class VisionGIFsPipeline:
         await self.store.async_load()
 
     async def async_shutdown(self) -> None:
-        """Cancel all active record operations and wait for them to finish."""
+        """Cancel all active record and attach operations and wait for them."""
         tasks = [task for task in self._active_tasks if not task.done()]
         for task in tasks:
             task.cancel()
@@ -200,53 +205,59 @@ class VisionGIFsPipeline:
     ) -> dict[str, Any]:
         """Attach the newest eligible GIF of a camera to a key frame name."""
         self._validate_camera_entity(camera_entity)
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
+        try:
+            async with self._attach_lock:
+                resolved_keyframe = await self._async_resolve_keyframe(
+                    camera_entity, key_frame
+                )
+                entries = await self.store.async_list()
 
-        async with self._attach_lock:
-            resolved_keyframe = await self._async_resolve_keyframe(
-                camera_entity, key_frame
-            )
-            entries = await self.store.async_list()
+                if resolved_keyframe is not None:
+                    stem = resolved_keyframe[0]
+                    for entry in entries:
+                        if (
+                            entry.get("attached") is True
+                            and entry.get("camera_entity") == camera_entity
+                            and entry.get("keyframe_stem") == stem
+                        ):
+                            return {
+                                "attached": True,
+                                "gif_path": entry.get("gif_path"),
+                            }
 
-            if resolved_keyframe is not None:
-                stem = resolved_keyframe[0]
-                for entry in entries:
-                    if (
-                        entry.get("attached") is True
-                        and entry.get("camera_entity") == camera_entity
-                        and entry.get("keyframe_stem") == stem
-                    ):
-                        return {
-                            "attached": True,
-                            "gif_path": entry.get("gif_path"),
-                        }
+                candidate = self._select_attach_candidate(entries, camera_entity)
+                if candidate is None:
+                    return {"attached": False, "gif_path": None}
 
-            candidate = self._select_attach_candidate(entries, camera_entity)
-            if candidate is None:
-                return {"attached": False, "gif_path": None}
+                if resolved_keyframe is None:
+                    updated = await self.store.async_update(
+                        candidate["clip_id"], attached=True
+                    )
+                    return {"attached": True, "gif_path": updated.get("gif_path")}
 
-            if resolved_keyframe is None:
+                stem, target = resolved_keyframe
+                source = Path(candidate["gif_path"])
+                try:
+                    await self.hass.async_add_executor_job(
+                        _attach_rename_sync, source, target, self.store.gifs_dir
+                    )
+                except OSError as err:
+                    raise HomeAssistantError(
+                        f"Could not attach GIF for {camera_entity}: {err}"
+                    ) from err
                 updated = await self.store.async_update(
-                    candidate["clip_id"], attached=True
+                    candidate["clip_id"],
+                    attached=True,
+                    keyframe_stem=stem,
+                    gif_path=str(target),
                 )
-                return {"attached": True, "gif_path": updated.get("gif_path")}
-
-            stem, target = resolved_keyframe
-            source = Path(candidate["gif_path"])
-            try:
-                await self.hass.async_add_executor_job(
-                    _attach_rename_sync, source, target, self.store.gifs_dir
-                )
-            except OSError as err:
-                raise HomeAssistantError(
-                    f"Could not attach GIF for {camera_entity}: {err}"
-                ) from err
-            updated = await self.store.async_update(
-                candidate["clip_id"],
-                attached=True,
-                keyframe_stem=stem,
-                gif_path=str(target),
-            )
-            return {"attached": True, "gif_path": str(updated["gif_path"])}
+                return {"attached": True, "gif_path": str(updated["gif_path"])}
+        finally:
+            if task is not None:
+                self._active_tasks.discard(task)
 
     def _select_attach_candidate(
         self,
