@@ -54,17 +54,22 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
         return VisionGIFsOptionsFlow()
 
 
+def _passthrough(value: Any) -> Any:
+    """Pass form input through so options_schema can validate it strictly."""
+    return value
+
+
 def _form_schema(values: dict[str, Any]) -> vol.Schema:
     """Return a permissive schema for displaying option defaults."""
     return vol.Schema(
         {
             vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
-            vol.Required(CONF_DURATION, default=values[CONF_DURATION]): vol.Coerce(int),
-            vol.Required(CONF_FPS, default=values[CONF_FPS]): vol.Coerce(int),
-            vol.Required(CONF_WIDTH, default=values[CONF_WIDTH]): vol.Coerce(int),
+            vol.Required(CONF_DURATION, default=values[CONF_DURATION]): _passthrough,
+            vol.Required(CONF_FPS, default=values[CONF_FPS]): _passthrough,
+            vol.Required(CONF_WIDTH, default=values[CONF_WIDTH]): _passthrough,
             vol.Required(
                 CONF_RETENTION_DAYS, default=values[CONF_RETENTION_DAYS]
-            ): vol.Coerce(int),
+            ): _passthrough,
         }
     )
 

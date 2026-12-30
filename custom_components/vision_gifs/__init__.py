@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
-from .config import get_options
+from .config import get_options, validate_int
 from .const import CONF_DURATION, DOMAIN
 from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
@@ -34,9 +34,7 @@ def _identity(value: Any) -> Any:
 SERVICE_RECORD_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_CAMERA_ENTITY): _identity,
-        vol.Optional(CONF_DURATION): vol.All(
-            vol.Coerce(int), vol.Range(min=2, max=120)
-        ),
+        vol.Optional(CONF_DURATION): vol.All(validate_int, vol.Range(min=2, max=120)),
     }
 )
 

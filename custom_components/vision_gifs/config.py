@@ -53,6 +53,13 @@ def validate_media_dir(raw: Any) -> str:
     return str(resolved)
 
 
+def validate_int(value: Any) -> int:
+    """Validate that a value is an integer without coercing floats or strings."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("expected integer")
+    return value
+
+
 def safe_keyframe_stem(key_frame: str) -> str:
     """Derive a safe file stem from a key_frame value."""
     if not isinstance(key_frame, str):
@@ -82,19 +89,19 @@ def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_DURATION,
                 default=defaults.get(CONF_DURATION, DEFAULT_DURATION),
-            ): vol.All(vol.Coerce(int), vol.Range(min=2, max=120)),
+            ): vol.All(validate_int, vol.Range(min=2, max=120)),
             vol.Required(
                 CONF_FPS,
                 default=defaults.get(CONF_FPS, DEFAULT_FPS),
-            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=15)),
+            ): vol.All(validate_int, vol.Range(min=1, max=15)),
             vol.Required(
                 CONF_WIDTH,
                 default=defaults.get(CONF_WIDTH, DEFAULT_WIDTH),
-            ): vol.All(vol.Coerce(int), vol.Range(min=160, max=1920)),
+            ): vol.All(validate_int, vol.Range(min=160, max=1920)),
             vol.Required(
                 CONF_RETENTION_DAYS,
                 default=defaults.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
-            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=90)),
+            ): vol.All(validate_int, vol.Range(min=1, max=90)),
         }
     )
 

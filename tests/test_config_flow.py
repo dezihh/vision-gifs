@@ -167,17 +167,27 @@ async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
     [
         (CONF_DURATION, 1),
         (CONF_DURATION, 121),
+        (CONF_DURATION, 2.5),
+        (CONF_DURATION, "3"),
+        (CONF_DURATION, True),
         (CONF_FPS, 0),
         (CONF_FPS, 16),
+        (CONF_FPS, 2.5),
+        (CONF_FPS, "3"),
+        (CONF_FPS, True),
         (CONF_WIDTH, 159),
         (CONF_WIDTH, 1921),
+        (CONF_WIDTH, 2.5),
+        (CONF_WIDTH, "3"),
+        (CONF_WIDTH, True),
         (CONF_RETENTION_DAYS, 0),
         (CONF_RETENTION_DAYS, 91),
+        (CONF_RETENTION_DAYS, 2.5),
+        (CONF_RETENTION_DAYS, "3"),
+        (CONF_RETENTION_DAYS, True),
     ],
 )
-async def test_options_flow_rejects_out_of_range_value_per_field(
-    hass, field, value
-) -> None:
+async def test_options_flow_rejects_invalid_value_per_field(hass, field, value) -> None:
     entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
     entry.add_to_hass(hass)
 

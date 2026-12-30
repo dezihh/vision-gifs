@@ -177,7 +177,10 @@ async def test_record_service_rejects_invalid_camera_entity(
     assert not (tmp_path / "manifest.json").exists()
 
 
-@pytest.mark.parametrize("duration", [1, 121, "not-a-number", None])
+@pytest.mark.parametrize(
+    "duration",
+    [1, 121, "not-a-number", None, 2.5, 2.0, "3", True],
+)
 async def test_record_service_rejects_invalid_duration(
     hass, tmp_path: Path, monkeypatch, duration
 ) -> None:
