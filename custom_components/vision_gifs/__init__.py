@@ -19,7 +19,7 @@ from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS: list[Platform] = []
+PLATFORMS: list[Platform] = [Platform.BUTTON]
 SERVICE_RECORD = "record"
 SERVICE_ATTACH = "attach"
 SERVICE_CLEANUP = "cleanup"

@@ -58,6 +58,18 @@ Options are available via **Configure** on the integration entry:
 Invalid option values are rejected in the options form; changing an option
 reloads the integration entry.
 
+## Entities
+
+For each entry in the `cameras` option, the integration creates a **Record**
+button entity (for example `button.record_front`). Pressing the button starts a
+recording of that camera using the configured `duration`, `fps`, `width`, and
+`media_dir` options. The entity exposes its camera as the `camera_entity` state
+attribute. Removed cameras lose their button after the entry reloads, and
+buttons are unavailable while the integration entry is not loaded.
+
+The `vision_gifs.record` service remains available for parameterized calls that
+override the duration or need the response payload.
+
 ## Services
 
 All services accept an optional response (`SupportsResponse.OPTIONAL`).
@@ -179,7 +191,9 @@ directories are never touched, and symlinks escaping `media_dir` are ignored.
 
 ## Limitations
 
-- No entity platforms are provided; the integration exposes services only.
+- Only record buttons are provided as entities; no sensor or binary sensor
+  platforms are included. Use `vision_gifs.record` for parameterized calls and
+  service responses.
 - No built-in motion-state trigger: call `vision_gifs.record` from your own
   automations (motion sensor, doorbell, etc.).
 - Attached GIFs are not automatically pruned; remove them manually if needed.
