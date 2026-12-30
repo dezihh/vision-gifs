@@ -173,7 +173,9 @@ class VisionGIFsPipeline:
                 f"camera_entity must be a camera entity, got {camera_entity!r}"
             )
 
-    async def _async_resolve_keyframe(self, key_frame: Any) -> tuple[str, Path] | None:
+    async def _async_resolve_keyframe(
+        self, camera_entity: str, key_frame: Any
+    ) -> tuple[str, Path] | None:
         """Return the validated key frame stem and its target GIF path."""
         if key_frame is None:
             return None
@@ -181,8 +183,9 @@ class VisionGIFsPipeline:
             stem = safe_keyframe_stem(key_frame)
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
+        slug = camera_entity.removeprefix("camera.")
         target = await self.hass.async_add_executor_job(
-            _resolve_keyframe_target_sync, self.store.gifs_dir, stem
+            _resolve_keyframe_target_sync, self.store.gifs_dir, f"{slug}.{stem}"
         )
         if target is None:
             raise ServiceValidationError(
@@ -199,7 +202,9 @@ class VisionGIFsPipeline:
         self._validate_camera_entity(camera_entity)
 
         async with self._attach_lock:
-            resolved_keyframe = await self._async_resolve_keyframe(key_frame)
+            resolved_keyframe = await self._async_resolve_keyframe(
+                camera_entity, key_frame
+            )
             entries = await self.store.async_list()
 
             if resolved_keyframe is not None:

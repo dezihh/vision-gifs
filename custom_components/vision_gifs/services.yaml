@@ -35,7 +35,7 @@ attach:
           multiple: false
     key_frame:
       name: Key frame
-      description: Optional key frame name used as the target GIF file name.
+      description: Optional key frame name used as the target GIF file name (<camera_slug>.<stem>.gif).
       required: false
       selector:
         text:

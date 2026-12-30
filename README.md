@@ -109,19 +109,22 @@ finished within the last 180 seconds.
 | Field | Required | Description |
 |---|---|---|
 | `camera_entity` | yes | Camera entity whose GIF should be attached. |
-| `key_frame` | no | Optional key frame name. Only the base name is used and its stem is sanitized (`^[\w.-]+$`); the GIF is renamed to `<stem>.gif` in the GIF directory. |
+| `key_frame` | no | Optional key frame name. Only the base name is used and its stem is sanitized (`^[\w.-]+$`); the GIF is renamed to `<camera_slug>.<stem>.gif` in the GIF directory, where `camera_slug` is the camera entity ID without the `camera.` prefix. |
 
 Response:
 
 ```json
 {
   "attached": true,
-  "gif_path": "/media/vision_gifs/gifs/doorbell.gif"
+  "gif_path": "/media/vision_gifs/gifs/front.doorbell.gif"
 }
 ```
 
 If no candidate is found, the service returns
-`{"attached": false, "gif_path": null}` without raising an error. Repeated calls
+`{"attached": false, "gif_path": null}` without raising an error. The target file
+is named `<camera_slug>.<stem>.gif` (`camera_slug` is the entity ID without the
+`camera.` prefix, for example `/media/vision_gifs/gifs/front.doorbell_event.gif`),
+so different cameras never overwrite each other's key frame GIFs. Repeated calls
 with the same `camera_entity` and `key_frame` are idempotent: an existing target
 file is not moved or overwritten again. Without `key_frame`, the GIF keeps its
 canonical `<clip_id>.gif` name.
@@ -158,8 +161,8 @@ Response:
 Files are stored below `media_dir`:
 
 - `<media_dir>/clips/<clip_id>.mp4` – recorded clip
-- `<media_dir>/gifs/<clip_id>.gif` – generated GIF (or `<stem>.gif` after an
-  attach with `key_frame`)
+- `<media_dir>/gifs/<clip_id>.gif` – generated GIF (or
+  `<camera_slug>.<stem>.gif` after an attach with `key_frame`)
 - `<media_dir>/manifest.json` – atomic JSON manifest of all clips
 
 Retention runs hourly in the background and on every `vision_gifs.cleanup`

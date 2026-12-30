@@ -94,7 +94,7 @@ async def test_attach_happy_path_renames_and_updates_manifest(
 
     result = await pipeline.attach("camera.front", "doorbell_event")
 
-    target = tmp_path / "gifs" / "doorbell_event.gif"
+    target = tmp_path / "gifs" / "front.doorbell_event.gif"
     assert result == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"GIF"
     assert not (tmp_path / "gifs" / "clip-1.gif").exists()
@@ -153,7 +153,7 @@ async def test_attach_outside_window_has_no_candidate(hass, tmp_path: Path) -> N
     entry = await pipeline.store.async_get("clip-1")
     assert entry is not None
     assert entry["attached"] is False
-    assert not (tmp_path / "gifs" / "late.gif").exists()
+    assert not (tmp_path / "gifs" / "front.late.gif").exists()
 
 
 async def test_attach_picks_newest_candidate_for_same_camera(
@@ -175,9 +175,9 @@ async def test_attach_picks_newest_candidate_for_same_camera(
 
     assert result == {
         "attached": True,
-        "gif_path": str(tmp_path / "gifs" / "newest.gif"),
+        "gif_path": str(tmp_path / "gifs" / "front.newest.gif"),
     }
-    assert (tmp_path / "gifs" / "newest.gif").read_bytes() == b"GIF"
+    assert (tmp_path / "gifs" / "front.newest.gif").read_bytes() == b"GIF"
     newer = await pipeline.store.async_get("newer")
     older = await pipeline.store.async_get("older")
     other = await pipeline.store.async_get("other")
@@ -219,7 +219,7 @@ async def test_attach_key_frame_uses_basename_stem_without_traversal(
 
     result = await pipeline.attach("camera.front", key_frame)
 
-    target = tmp_path / "gifs" / f"{stem}.gif"
+    target = tmp_path / "gifs" / f"front.{stem}.gif"
     assert result == {"attached": True, "gif_path": str(target)}
     assert target.exists()
     assert not (tmp_path / "escape.gif").exists()
@@ -251,14 +251,16 @@ async def test_attach_same_key_frame_is_idempotent(hass, tmp_path: Path) -> None
     await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
 
     first = await pipeline.attach("camera.front", "doorbell")
-    target = tmp_path / "gifs" / "doorbell.gif"
+    target = tmp_path / "gifs" / "front.doorbell.gif"
     target.write_bytes(b"NEWER-GIF")
     second = await pipeline.attach("camera.front", "doorbell")
 
     assert first == {"attached": True, "gif_path": str(target)}
     assert second == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"NEWER-GIF"
-    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == ["doorbell.gif"]
+    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == [
+        "front.doorbell.gif"
+    ]
 
 
 async def test_attach_rename_failure_rolls_back_manifest(hass, tmp_path: Path) -> None:
@@ -322,7 +324,7 @@ async def test_attach_rejects_key_frame_target_symlink_escape(
     await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
     outside = tmp_path / "outside.gif"
     outside.write_bytes(b"OUTSIDE")
-    (tmp_path / "gifs" / "doorbell.gif").symlink_to(outside)
+    (tmp_path / "gifs" / "front.doorbell.gif").symlink_to(outside)
 
     with pytest.raises(ServiceValidationError, match="escapes"):
         await pipeline.attach("camera.front", "doorbell")
@@ -353,7 +355,7 @@ async def test_attach_os_replace_failure_keeps_manifest_and_source(
         await pipeline.attach("camera.front", "doorbell")
 
     assert source.read_bytes() == b"GIF"
-    assert not (tmp_path / "gifs" / "doorbell.gif").exists()
+    assert not (tmp_path / "gifs" / "front.doorbell.gif").exists()
     entry = await pipeline.store.async_get("clip-1")
     assert entry is not None
     assert entry["attached"] is False
@@ -414,11 +416,11 @@ async def test_attach_concurrent_calls_only_attach_once(hass, tmp_path: Path) ->
     assert results == [
         {
             "attached": True,
-            "gif_path": str(tmp_path / "gifs" / "first.gif"),
+            "gif_path": str(tmp_path / "gifs" / "front.first.gif"),
         },
         {"attached": False, "gif_path": None},
     ]
-    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == ["first.gif"]
+    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == ["front.first.gif"]
     entry = await pipeline.store.async_get("clip-1")
     assert entry is not None
     assert entry["attached"] is True
@@ -451,9 +453,9 @@ async def test_attach_service_returns_response(hass, tmp_path: Path) -> None:
 
     assert response == {
         "attached": True,
-        "gif_path": str(tmp_path / "gifs" / "doorbell.gif"),
+        "gif_path": str(tmp_path / "gifs" / "front.doorbell.gif"),
     }
-    assert (tmp_path / "gifs" / "doorbell.gif").exists()
+    assert (tmp_path / "gifs" / "front.doorbell.gif").exists()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not hass.services.has_service(DOMAIN, SERVICE_ATTACH)
@@ -627,7 +629,7 @@ async def test_attach_skips_invalid_and_future_finished_at(
     result = await pipeline.attach("camera.front", "doorbell")
 
     assert result == {"attached": False, "gif_path": None}
-    assert not (tmp_path / "gifs" / "doorbell.gif").exists()
+    assert not (tmp_path / "gifs" / "front.doorbell.gif").exists()
     for clip_id in ("bool-ts", "none-ts", "future"):
         entry = await pipeline.store.async_get(clip_id)
         assert entry is not None
@@ -642,7 +644,7 @@ async def test_attach_window_includes_exact_boundary(hass, tmp_path: Path) -> No
 
     result = await pipeline.attach("camera.front", "edge")
 
-    target = tmp_path / "gifs" / "edge.gif"
+    target = tmp_path / "gifs" / "front.edge.gif"
     assert result == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"GIF"
 
@@ -657,7 +659,7 @@ async def test_attach_ignores_attached_entry_for_new_key_frame(
 
     result = await pipeline.attach("camera.front", "newkey")
 
-    target = tmp_path / "gifs" / "newkey.gif"
+    target = tmp_path / "gifs" / "front.newkey.gif"
     assert result == {"attached": True, "gif_path": str(target)}
     assert target.read_bytes() == b"GIF"
     already = await pipeline.store.async_get("already")
@@ -665,3 +667,48 @@ async def test_attach_ignores_attached_entry_for_new_key_frame(
     assert already is not None and already["attached"] is True
     assert free is not None and free["attached"] is True
     assert free["keyframe_stem"] == "newkey"
+
+
+async def test_attach_scopes_target_by_camera(hass, tmp_path: Path) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(
+        pipeline, tmp_path, "front-clip", camera="camera.front", finished_at=49_950.0
+    )
+    await _add_entry(
+        pipeline, tmp_path, "back-clip", camera="camera.back", finished_at=49_960.0
+    )
+    (tmp_path / "gifs" / "front-clip.gif").write_bytes(b"FRONT-GIF")
+    (tmp_path / "gifs" / "back-clip.gif").write_bytes(b"BACK-GIF")
+
+    front_result = await pipeline.attach("camera.front", "doorbell")
+    back_result = await pipeline.attach("camera.back", "doorbell")
+
+    front_target = tmp_path / "gifs" / "front.doorbell.gif"
+    back_target = tmp_path / "gifs" / "back.doorbell.gif"
+    assert front_result == {"attached": True, "gif_path": str(front_target)}
+    assert back_result == {"attached": True, "gif_path": str(back_target)}
+    assert front_target.read_bytes() == b"FRONT-GIF"
+    assert back_target.read_bytes() == b"BACK-GIF"
+    front_entry = await pipeline.store.async_get("front-clip")
+    back_entry = await pipeline.store.async_get("back-clip")
+    assert front_entry is not None and front_entry["attached"] is True
+    assert front_entry["gif_path"] == str(front_target)
+    assert front_entry["keyframe_stem"] == "doorbell"
+    assert back_entry is not None and back_entry["attached"] is True
+    assert back_entry["gif_path"] == str(back_target)
+    assert back_entry["keyframe_stem"] == "doorbell"
+
+    front_target.write_bytes(b"UPDATED-FRONT")
+    repeat = await pipeline.attach("camera.front", "doorbell")
+
+    assert repeat == front_result
+    assert front_target.read_bytes() == b"UPDATED-FRONT"
+    assert back_target.read_bytes() == b"BACK-GIF"
+    repeated_back = await pipeline.store.async_get("back-clip")
+    assert repeated_back is not None
+    assert repeated_back["gif_path"] == str(back_target)
+    assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == [
+        "back.doorbell.gif",
+        "front.doorbell.gif",
+    ]
