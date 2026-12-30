@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/assets/vision-gifs-story.mp4">
+  <a href="docs/assets/vision-gifs-story.webp">
     <img src="docs/assets/vision-gifs-story.webp" alt="Vision GIFs: motion-triggered camera clip shown as an animated preview" width="420">
   </a><br>
   <sub><strong>Vision GIFs</strong> — the whole story.<br>Motion → clip → animated preview.</sub>
