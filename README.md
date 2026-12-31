@@ -387,8 +387,14 @@ header: LLM Vision events
 limit: 8
 days: 7
 cameras: []
+media_ratio: 40
 media_root: vision_gifs
 ```
+
+The optional `media_ratio` sets the image column to a percentage of each
+desktop event row (10–90); the text column takes the remaining width. Omit it
+to keep the default 280 px media column. On narrow screens the layout stacks
+vertically.
 
 The card resolves GIFs through Home Assistant's local media source under
 `<media_root>/gifs` (default `vision_gifs`, matching the default `media_dir`
