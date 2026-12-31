@@ -19,21 +19,57 @@ cleans up expired files according to a retention policy.
 
 LLM Vision is optional. The core works without LLM Vision and without access to
 LLM Vision's `events.db`; the optional adapter only attaches a finished GIF to
-a key frame name via the `vision_gifs.attach` service.
+a key frame name via the `vision_gifs.attach` service. The integration also
+bundles `vision-gallery-card`, a dashboard card that shows LLM Vision timeline
+events together with their attached GIF and LLM description.
 
 ## Installation
 
-### HACS
+The integration is not yet listed in the Marketplace catalog, so searching the
+catalog for **Vision GIFs** will not find it until the listing is published.
+Until then, install the repository using one of the custom-install methods
+below. They all install the same integration, and none of them requires a
+separate dashboard-card package: the bundled `vision-gallery-card` is served
+automatically by the integration.
+
+### Marketplace custom repository
+
+1. Open **Settings → Marketplace** (available in Home Assistant versions with
+   the built-in Marketplace).
+2. Select **Add from link** (the label may be localized in your UI). If
+   prompted, connect your GitHub account using the code shown; the repository
+   is public, so no access to private repositories is needed.
+3. Paste `https://github.com/dezihh/vision-gifs` and choose the **Integration**
+   category if asked.
+4. Open **Vision GIFs** and select **Install**.
+5. Restart Home Assistant when the Marketplace asks for it, then add the
+   integration under **Settings → Devices & services**.
+
+Updates are then handled from the Marketplace like any other custom repository.
+This path does not depend on the catalog listing.
+
+### HACS custom repository (Home Assistant before 2026.11)
 
 1. Open HACS in Home Assistant.
 2. Add `https://github.com/dezihh/vision-gifs` as a custom repository of type
    **Integration**.
 3. Install **Vision GIFs** and restart Home Assistant.
 
-### Manual
+### Manual installation
 
-Copy `custom_components/vision_gifs` into your Home Assistant configuration
-directory under `custom_components/vision_gifs`, then restart Home Assistant.
+Use this path if Marketplace/HACS is unavailable or you want to test a local
+checkout.
+
+```bash
+git clone https://github.com/dezihh/vision-gifs.git /tmp/vision-gifs
+cp -R /tmp/vision-gifs/custom_components/vision_gifs /config/custom_components/
+```
+
+Restart Home Assistant afterward. The target `custom_components` directory is
+the one inside your Home Assistant configuration folder (commonly `/config`).
+To update, refresh the checkout (`git pull`), copy
+`custom_components/vision_gifs` over the existing directory again, and restart
+Home Assistant.
 
 ### Prerequisites
 
@@ -229,6 +265,38 @@ never reads LLM Vision's `events.db`; it only consumes key-frame names passed to
 `key_frame`-derived file name. The core recording, storage, and retention
 behavior does not require LLM Vision.
 
+## Usage paths
+
+Vision GIFs supports two independent paths. The full step-by-step walkthroughs,
+complete YAML, card behavior, and troubleshooting are in
+[`docs/usage-paths.md`](docs/usage-paths.md).
+
+### Direct path (no LLM Vision)
+
+Use `vision_gifs.record` directly from a motion sensor, doorbell, dashboard
+button, script, or any automation. No LLM is involved. The direct path returns
+the GIF path in the service response for notifications and Media Browser
+viewing:
+
+- [`examples/record-on-motion.yaml`](examples/record-on-motion.yaml)
+- [`examples/record-on-motion-persistent-notification.yaml`](examples/record-on-motion-persistent-notification.yaml) – built-in notification center, no extra dependency
+- [`examples/record-on-motion-telegram.yaml`](examples/record-on-motion-telegram.yaml) – sends the recorded GIF to Telegram
+- [`examples/record-on-doorbell.yaml`](examples/record-on-doorbell.yaml)
+
+### LLM Vision path (optional)
+
+Record a GIF, analyze the event with the official
+`llmvision.stream_analyzer` service using `store_in_timeline: true` and
+`generate_title: true`, then call `vision_gifs.attach` with
+`response.key_frame`. The bundled `vision-gallery-card` displays the LLM title,
+description, camera, time, and attached animated GIF. This works with official
+LLM Vision only; no patched LLM Vision and no `events.db` access are required.
+See the complete automation in
+[`examples/llm-vision-attach.yaml`](examples/llm-vision-attach.yaml), a ready
+dashboard in
+[`examples/llm-vision-dashboard.yaml`](examples/llm-vision-dashboard.yaml), and
+the full guide in [`docs/usage-paths.md`](docs/usage-paths.md).
+
 ## Examples / Recipes
 
 The [`examples/`](examples/) directory contains ready-to-adapt automation
@@ -282,6 +350,8 @@ response containing `key_frame` (`llmvision.stream_analyzer` or
     provider: your_provider
     model: your_model
     message: Describe what happened at the front door.
+    store_in_timeline: true
+    generate_title: true
   response_variable: response
 - action: vision_gifs.attach
   data:
@@ -298,22 +368,64 @@ optional; the core works without LLM Vision. See
 [`examples/llm-vision-attach.yaml`](examples/llm-vision-attach.yaml) for both
 variants.
 
+### Gallery card (LLM Vision)
+
+The integration bundles `vision-gallery-card` and automatically registers it as
+a frontend module when the integration is loaded; no separate HACS plugin or
+Lovelace resource is required. The card reads the official LLM Vision timeline
+API (`/api/llmvision/timeline/events`) and resolves the attached GIF through
+`media_source` using the event camera and key-frame stem. It does not read
+`events.db` and does not require a patched LLM Vision.
+
+Use `store_in_timeline: true` (and optionally `generate_title: true`) in the
+`llmvision.stream_analyzer` call so the event has an LLM description, then call
+`vision_gifs.attach` with `response.key_frame`:
+
+```yaml
+type: custom:vision-gallery-card
+header: LLM Vision events
+limit: 8
+days: 7
+cameras: []
+media_root: vision_gifs
+```
+
+The card resolves GIFs through Home Assistant's local media source under
+`<media_root>/gifs` (default `vision_gifs`, matching the default `media_dir`
+`/media/vision_gifs`). If you changed `media_dir` to another folder under
+`/media`, set `media_root` to that folder relative to `/media`; a custom
+location outside the local media source falls back to the LLM Vision key frame.
+
+Each entry shows the event title, camera, time, LLM description, and animated
+GIF. Clicking an entry opens a fullscreen viewer with wheel/pinch zoom, drag
+pan, and download; if no GIF is available, the card falls back to the LLM Vision
+key frame.
+
 ## Viewing the output
 
 No extra software is required for recording, GIF output, attach, retention,
 Media Browser access, or notifications.
 
 - **Home Assistant Media Browser:** files are stored under `media_dir`
-  (default `/media/vision_gifs`), with GIFs in `/media/vision_gifs/gifs` and
-  clips in `/media/vision_gifs/clips`. Open **Media → Local media** (or the
+  (default `/media/vision_gifs`), with GIFs in `<media_dir>/gifs` and clips in
+  `<clips_dir>` (defaults `/media/vision_gifs/gifs` and
+  `/media/vision_gifs/clips`). Open **Media → Local media** (or the
   corresponding media source) to browse them. With a custom `media_dir`, browse
-  the matching location.
+  the matching location; if it is under `/media`, set the card's `media_root`
+  option accordingly.
 - **Notifications:** include the `gif_path` returned by `vision_gifs.record`
-  in your notification message. This is optional and requires your own notify
-  action.
-- **Outlook:** a dedicated gallery card (HACS frontend plugin) is a separate
-  future work package; currently no card is included. A gallery card is only
-  optional future UI; everything listed above works without extra software.
+  in your notification, or send the GIF file directly with
+  `telegram_bot.send_animation`. This is optional and requires your own notify
+  action; see
+  [`examples/record-on-motion-persistent-notification.yaml`](examples/record-on-motion-persistent-notification.yaml)
+  for a built-in notification-center example and
+  [`examples/record-on-motion-telegram.yaml`](examples/record-on-motion-telegram.yaml)
+  for a Telegram GIF notification.
+- **LLM Vision gallery card:** the bundled `vision-gallery-card` is registered
+  automatically by the integration and shows LLM Vision events with their
+  description and animated GIF. It is optional UI for the LLM Vision adapter;
+  everything listed above works without LLM Vision. See
+  [Gallery card (LLM Vision)](#gallery-card-llm-vision).
 
 ## License
 

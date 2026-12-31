@@ -1,0 +1,63 @@
+# Vision GIFs example: record a GIF preview on motion and show a built-in
+# Home Assistant persistent notification.
+#
+# This example uses only Home Assistant core services; it does not require a
+# notification integration or additional frontend plugin. The notification
+# appears in the Home Assistant notification center (bell icon) and remains
+# until dismissed. Updating the same notification_id replaces the previous
+# message instead of stacking a new notification for every trigger.
+#
+# Replace the entity IDs and notification title with values from your own
+# installation. For Telegram, see record-on-motion-telegram.yaml; for mobile
+# push or other targets, replace the persistent_notification.create actions
+# with your notify service.
+
+- alias: Record GIF preview on front door motion (persistent notification)
+  description: Record a 15 second clip and show a built-in notification with the GIF path.
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.front_door_motion
+      from: "off"
+      to: "on"
+  conditions: []
+  actions:
+    - alias: Record GIF preview
+      action: vision_gifs.record
+      data:
+        camera_entity: camera.front_door
+        duration: 15
+      response_variable: gif_result
+      continue_on_error: true
+
+    - alias: Notify when the GIF preview is ready
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and gif_result.gif_path | default('') != '' }}
+      then:
+        - alias: Show built-in persistent notification
+          action: persistent_notification.create
+          data:
+            title: Front door GIF recorded
+            notification_id: vision_gifs_front_door
+            message: "GIF preview recorded: {{ gif_result.gif_path }}"
+
+    - alias: Notify on recording failure
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is not defined
+               or gif_result is none
+               or gif_result.status | default('') != 'ready' }}
+      then:
+        - alias: Show built-in failure notification
+          action: persistent_notification.create
+          data:
+            title: Front door GIF failed
+            notification_id: vision_gifs_front_door
+            message: "GIF preview could not be recorded."

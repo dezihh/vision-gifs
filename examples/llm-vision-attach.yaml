@@ -14,6 +14,10 @@
 #   finished, `attach` finds no candidate and returns `attached: false`.
 # - LLM Vision is optional. The core record/cleanup/attach services work
 #   without LLM Vision.
+# - With `store_in_timeline: true`, LLM Vision stores the event with its title
+#   and description in the official timeline API. The bundled gallery card
+#   (`vision-gallery-card`) joins that event with the attached GIF; no patched
+#   LLM Vision is required.
 #
 # Two variants are shown below. Only Variant B is active in this file.
 #
@@ -72,6 +76,8 @@
             model: your_model
             message: Describe what happened at the front door.
             max_frames: 3
+            store_in_timeline: true
+            generate_title: true
           response_variable: response
           continue_on_error: true
 
