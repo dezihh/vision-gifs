@@ -1,0 +1,514 @@
+/*
+ * Vision Gallery Card
+ *
+ * Bundled with the Vision GIFs integration and loaded via the frontend extra
+ * module URL. Reads events from the official LLM Vision timeline API and shows
+ * animated GIFs from a GIF key frame or from
+ * media-source://media_source/local/<media_root>/gifs/<camera>.<keyframe>.gif,
+ * otherwise the JPG key frame.
+ * Fullscreen viewer with wheel/pinch zoom, drag pan and double-click reset.
+ */
+
+const MEDIA_ROOT = "media-source://media_source/local/";
+const DEFAULT_MEDIA_ROOT = "vision_gifs";
+const RESOLVE_TTL_MS = 9000 * 1000;
+const GIF_MISSING_TTL_MS = 15000;
+
+class VisionGalleryCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._events = [];
+    this._resolved = new Map();
+    this._gifMissing = new Map();
+    this._busy = false;
+    this._timer = null;
+    this._zoom = 1;
+    this._tx = 0;
+    this._ty = 0;
+    this._pointers = new Map();
+    this._pinchStart = null;
+    this._panStart = null;
+    this._downTarget = null;
+    this._downAt = null;
+    this._pinched = false;
+    this._historyPushed = false;
+    this._onKeyDown = (ev) => {
+      if (ev.key === "Escape") this._close();
+    };
+    this._onPopState = () => {
+      this._historyPushed = false;
+      this._hideViewer();
+    };
+  }
+
+  static getStubConfig() {
+    return { limit: 8, days: 7, header: "AI Analysis", cameras: [] };
+  }
+
+  getCardSize() {
+    return 4;
+  }
+
+  setConfig(config) {
+    this.config = Object.assign(
+      {
+        limit: 8,
+        days: 7,
+        header: "AI Analysis",
+        cameras: [],
+        media_root: DEFAULT_MEDIA_ROOT,
+      },
+      config || {}
+    );
+    this._resolved.clear();
+    this._gifMissing.clear();
+    this._build();
+  }
+
+  connectedCallback() {
+    this._build();
+    if (!this._timer) {
+      this._timer = setInterval(() => this._fetch(), 30000);
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._timer) {
+      clearInterval(this._timer);
+      this._timer = null;
+    }
+    this._close();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._fetch();
+  }
+
+  _build() {
+    if (!this.config) return;
+    if (!this._root) {
+      this.shadowRoot.innerHTML = `
+        <style>
+          ha-card { padding: 12px; }
+          .hdr { font-size: 1.15em; font-weight: 600; margin: 0 0 8px 4px; color: var(--primary-text-color); }
+          .grid { display: grid; gap: 12px; }
+          .ev { display: grid; grid-template-columns: minmax(160px, 280px) 1fr; gap: 12px; align-items: start; padding: 10px; border-radius: 14px; background: var(--secondary-background-color, #222); cursor: zoom-in; }
+          @media (max-width: 600px) { .ev { grid-template-columns: 1fr; } }
+          .ev .media { position: relative; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; background: #000; }
+          .ev .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+          .ev .badge { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.55); color: #fff; border-radius: 8px; padding: 1px 6px; font-size: 10px; }
+          .ev .info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+          .ev .title { font-size: 15px; font-weight: 600; color: var(--primary-text-color); line-height: 1.25; }
+          .ev .meta { font-size: 12px; color: var(--secondary-text-color); }
+          .ev .desc { font-size: 13px; color: var(--primary-text-color); line-height: 1.4; white-space: pre-wrap; }
+          .empty { color: var(--secondary-text-color); padding: 12px 4px; }
+          .viewer { position: fixed; inset: 0; background: rgba(0,0,0,.93); z-index: 9999; display: flex; flex-direction: column; }
+          .viewer[hidden] { display: none; }
+          .vbar { display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left)); color: #fff; }
+          .vtitle { font-weight: 600; font-size: 14px; }
+          .vmeta { font-size: 12px; opacity: .75; margin-left: 4px; }
+          .vspace { flex: 1; }
+          .vbtns { display: flex; gap: 6px; }
+          .vbtns button, .vbtns a { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 8px; width: 34px; height: 34px; font-size: 18px; line-height: 1; cursor: pointer; text-decoration: none; display: flex; align-items: center; justify-content: center; }
+          .vstage { flex: 1; overflow: hidden; display: flex; align-items: center; justify-content: center; touch-action: none; }
+          .vstage img { max-width: 100%; max-height: 100%; transform-origin: center center; user-select: none; -webkit-user-drag: none; }
+          .vsum { color: #ddd; font-size: 13px; line-height: 1.4; padding: 0 12px 10px; max-height: 22vh; overflow: auto; white-space: pre-wrap; }
+        </style>
+        <ha-card>
+          <div class="hdr"></div>
+          <div class="grid"></div>
+        </ha-card>
+        <div class="viewer" hidden>
+          <div class="vbar">
+            <div class="vtitle"></div><div class="vmeta"></div><div class="vspace"></div>
+            <div class="vbtns">
+              <button data-act="in" title="Zoom +">+</button>
+              <button data-act="out" title="Zoom -">−</button>
+              <button data-act="reset" title="Reset">↺</button>
+              <a data-act="download" download title="Download">⭳</a>
+              <button data-act="close" title="Close">✕</button>
+            </div>
+          </div>
+          <div class="vstage"><img alt="Event"></div>
+          <div class="vsum"></div>
+        </div>`;
+
+      this._header = this.shadowRoot.querySelector(".hdr");
+      this._grid = this.shadowRoot.querySelector(".grid");
+      this._viewer = this.shadowRoot.querySelector(".viewer");
+      this._vtitle = this.shadowRoot.querySelector(".vtitle");
+      this._vmeta = this.shadowRoot.querySelector(".vmeta");
+      this._vimg = this.shadowRoot.querySelector(".vstage img");
+      this._vsum = this.shadowRoot.querySelector(".vsum");
+      this._stage = this.shadowRoot.querySelector(".vstage");
+      this._root = true;
+      this._bindViewer();
+    }
+    this._header.textContent = this.config.header || "";
+    this._header.style.display = this.config.header ? "" : "none";
+  }
+
+  async _fetch() {
+    if (!this._hass || this._busy) return;
+    this._busy = true;
+    try {
+      const params = new URLSearchParams();
+      params.set("limit", String(this.config.limit));
+      if (this.config.days) params.set("days", String(this.config.days));
+      if (this.config.cameras && this.config.cameras.length) {
+        params.set("cameras", this.config.cameras.join(","));
+      }
+      const response = await this._hass.callApi(
+        "GET",
+        "llmvision/timeline/events?" + params.toString()
+      );
+      const events = (response && response.events) || [];
+      this._events = events.filter(
+        (e) => !/keine aktivit|no activity/i.test(e.title || "")
+      );
+      await this._render();
+    } catch (err) {
+      console.error("vision-gallery-card: fetch failed", err);
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  async _render() {
+    if (!this._grid) return;
+    if (!this._events.length) {
+      this._grid.innerHTML = '<div class="empty">No events found.</div>';
+      return;
+    }
+
+    const mediaRoot = String(
+      this.config.media_root || DEFAULT_MEDIA_ROOT
+    ).replace(/^\/+|\/+$/g, "");
+    const items = await Promise.all(
+      this._events.map(async (event) => {
+        const keyFrame = event.key_frame || "";
+        const keyFrameIsGif = /\.gif(?:[?#].*)?$/i.test(keyFrame);
+        const base = keyFrame ? keyFrame.split("/").pop().replace(/\.[^.]+$/, "") : "";
+        const cameraSlug = String(event.camera_name || "").replace(/^camera\./, "");
+        const missingKey = cameraSlug && base ? cameraSlug + "." + base : "";
+        let fallback = null;
+        let gifUrl = null;
+        if (keyFrame) {
+          fallback = await this._resolve(keyFrame.replace(/^\/media\//, ""));
+        }
+        if (keyFrameIsGif) {
+          gifUrl = fallback;
+        } else if (mediaRoot && missingKey) {
+          const missingSince = this._gifMissing.get(missingKey);
+          if (!missingSince || Date.now() - missingSince > GIF_MISSING_TTL_MS) {
+            gifUrl = await this._resolve(
+              mediaRoot + "/gifs/" + missingKey + ".gif"
+            );
+            if (!gifUrl) {
+              this._gifMissing.set(missingKey, Date.now());
+            }
+          }
+        }
+        const isGif = Boolean(gifUrl);
+        return {
+          event,
+          base,
+          missingKey,
+          isGif,
+          fallback,
+          url: gifUrl || fallback,
+          displayUrl: gifUrl || fallback,
+        };
+      })
+    );
+
+    const esc = (s) =>
+      String(s || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+
+    this._grid.innerHTML = "";
+    for (const item of items) {
+      const when = new Date(item.event.start);
+      const time = isNaN(when) ? "" : when.toLocaleString(undefined, {
+        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+      });
+      const cameraEntity = this._hass && this._hass.states[item.event.camera_name];
+      const cameraName = cameraEntity
+        ? cameraEntity.attributes.friendly_name || item.event.camera_name
+        : (item.event.camera_name || "");
+      const div = document.createElement("div");
+      div.className = "ev";
+      div.innerHTML = `
+        <div class="media">
+          ${item.url ? `<img loading="lazy" src="${esc(item.url)}" alt="">` : ""}
+          ${item.isGif ? '<span class="badge">GIF</span>' : ""}
+        </div>
+        <div class="info">
+          <div class="title">${esc(item.event.title || "Event")}</div>
+          <div class="meta">${esc([time, cameraName].filter(Boolean).join(" · "))}</div>
+          <div class="desc">${esc(item.event.description || "No LLM description available.")}</div>
+        </div>`;
+      const img = div.querySelector("img");
+      if (img && item.isGif && item.fallback) {
+        img.addEventListener("error", () => {
+          if (img.dataset.fallback) return;
+          img.dataset.fallback = "1";
+          if (item.missingKey) {
+            this._gifMissing.set(item.missingKey, Date.now());
+          }
+          item.displayUrl = item.fallback;
+          item.isGif = false;
+          img.src = item.fallback;
+          const badge = div.querySelector(".badge");
+          if (badge) badge.remove();
+        });
+      }
+      div.addEventListener("click", () => this._open(item));
+      this._grid.appendChild(div);
+    }
+  }
+
+  async _resolve(localPath) {
+    const cacheKey = localPath;
+    const cached = this._resolved.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.url;
+    let url = null;
+    try {
+      const result = await this._hass.callWS({
+        type: "media_source/resolve_media",
+        media_content_id: MEDIA_ROOT + localPath,
+        expires: 9000,
+      });
+      url = result && result.url ? result.url : null;
+    } catch (err) {
+      url = null;
+    }
+    if (url) {
+      this._resolved.set(cacheKey, {
+        url,
+        expiresAt: Date.now() + RESOLVE_TTL_MS - 60000,
+      });
+    } else {
+      this._resolved.delete(cacheKey);
+    }
+    return url;
+  }
+
+  _open(item) {
+    this._vtitle.textContent = item.event.title || "Event";
+    const when = new Date(item.event.start);
+    const time = isNaN(when) ? "" : when.toLocaleString();
+    const cameraEntity = this._hass && this._hass.states[item.event.camera_name];
+    const cameraName = cameraEntity
+      ? cameraEntity.attributes.friendly_name || item.event.camera_name
+      : (item.event.camera_name || "");
+    this._vmeta.textContent = [time, cameraName, item.isGif ? "GIF" : null]
+      .filter(Boolean)
+      .join(" · ");
+    this._vsum.textContent = item.event.description || "";
+    this._vimg.src = item.displayUrl || "";
+    const downloadLink = this.shadowRoot.querySelector('[data-act="download"]');
+    if (item.displayUrl) {
+      downloadLink.href = item.displayUrl;
+      downloadLink.setAttribute(
+        "download",
+        (item.base || "vision") + (item.isGif ? ".gif" : ".jpg")
+      );
+    } else {
+      downloadLink.removeAttribute("href");
+      downloadLink.removeAttribute("download");
+    }
+    this._viewer.hidden = false;
+    this._reset();
+    window.addEventListener("keydown", this._onKeyDown);
+    window.addEventListener("popstate", this._onPopState);
+    if (!this._historyPushed) {
+      this._historyPushed = true;
+      history.pushState({ visionGalleryViewer: true }, "");
+    }
+  }
+
+  _hideViewer() {
+    if (!this._viewer) return;
+    this._viewer.hidden = true;
+    this._vimg.removeAttribute("src");
+    window.removeEventListener("keydown", this._onKeyDown);
+    window.removeEventListener("popstate", this._onPopState);
+  }
+
+  _close() {
+    if (!this._viewer || this._viewer.hidden) return;
+    this._hideViewer();
+    if (this._historyPushed) {
+      this._historyPushed = false;
+      history.back();
+    }
+  }
+
+  _reset() {
+    this._zoom = 1;
+    this._tx = 0;
+    this._ty = 0;
+    this._apply();
+  }
+
+  _clamp() {
+    // Keep the image centered in the stage: never pan so far that an edge
+    // moves inside the frame (otherwise it leaves the viewport).
+    const stage = this._stage.getBoundingClientRect();
+    const w = this._vimg.clientWidth;
+    const h = this._vimg.clientHeight;
+    if (!w || !h) return;
+    const maxX = Math.max(0, (w * this._zoom - stage.width) / 2);
+    const maxY = Math.max(0, (h * this._zoom - stage.height) / 2);
+    this._tx = Math.min(maxX, Math.max(-maxX, this._tx));
+    this._ty = Math.min(maxY, Math.max(-maxY, this._ty));
+  }
+
+  _apply() {
+    this._clamp();
+    this._vimg.style.transform =
+      `translate(${this._tx}px, ${this._ty}px) scale(${this._zoom})`;
+  }
+
+  _anchor(cx, cy) {
+    // Offset of the anchor from the stage center in CSS pixels.
+    if (cx == null || cy == null) return { x: 0, y: 0 };
+    const rect = this._stage.getBoundingClientRect();
+    return {
+      x: cx - rect.left - rect.width / 2,
+      y: cy - rect.top - rect.height / 2,
+    };
+  }
+
+  _zoomTo(next, cx, cy) {
+    next = Math.min(8, Math.max(1, next));
+    if (next === this._zoom) return;
+    const p = this._anchor(cx, cy);
+    const ratio = next / this._zoom;
+    this._tx = p.x - ratio * (p.x - this._tx);
+    this._ty = p.y - ratio * (p.y - this._ty);
+    this._zoom = next;
+    if (this._zoom === 1) {
+      this._tx = 0;
+      this._ty = 0;
+    }
+    this._apply();
+  }
+
+  _zoomBy(factor, cx, cy) {
+    this._zoomTo(this._zoom * factor, cx, cy);
+  }
+
+  _bindViewer() {
+    this.shadowRoot.querySelector(".vbtns").addEventListener("click", (ev) => {
+      const act = ev.target.closest("[data-act]")?.dataset.act;
+      if (act === "in") this._zoomBy(1.5);
+      else if (act === "out") this._zoomBy(1 / 1.5);
+      else if (act === "reset") this._reset();
+      else if (act === "close") this._close();
+    });
+
+    this._viewer.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      this._reset();
+    });
+
+    this._stage.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        this._zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX, ev.clientY);
+      },
+      { passive: false }
+    );
+
+    this._stage.addEventListener("pointerdown", (ev) => {
+      this._stage.setPointerCapture(ev.pointerId);
+      this._downTarget = ev.target;
+      this._downAt = { x: ev.clientX, y: ev.clientY };
+      this._pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (this._pointers.size === 2) {
+        this._pinched = true;
+        const pts = [...this._pointers.values()];
+        this._pinchStart = {
+          dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+          zoom: this._zoom,
+        };
+        this._panStart = null;
+      } else if (this._pointers.size === 1) {
+        this._panStart = { x: ev.clientX, y: ev.clientY, tx: this._tx, ty: this._ty };
+      }
+    });
+
+    this._stage.addEventListener("pointermove", (ev) => {
+      if (!this._pointers.has(ev.pointerId)) return;
+      this._pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+      if (this._pointers.size === 2 && this._pinchStart) {
+        const pts = [...this._pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (this._pinchStart.dist > 0) {
+          const target = Math.min(
+            8,
+            Math.max(1, this._pinchStart.zoom * (dist / this._pinchStart.dist))
+          );
+          this._zoomTo(target, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+        }
+      } else if (this._panStart && this._zoom > 1) {
+        this._tx = this._panStart.tx + (ev.clientX - this._panStart.x);
+        this._ty = this._panStart.ty + (ev.clientY - this._panStart.y);
+        this._apply();
+      }
+    });
+
+    const release = (ev) => {
+      this._pointers.delete(ev.pointerId);
+      if (this._pointers.size < 2) this._pinchStart = null;
+      if (this._pointers.size === 1) {
+        this._panStart = { x: ev.clientX, y: ev.clientY, tx: this._tx, ty: this._ty };
+      } else if (this._pointers.size === 0) {
+        this._panStart = null;
+      }
+    };
+    this._stage.addEventListener("pointerup", release);
+    this._stage.addEventListener("pointercancel", release);
+    this._stage.addEventListener("pointerleave", release);
+
+    this._stage.addEventListener("pointerup", (ev) => {
+      const down = this._downAt;
+      const onBackdrop = this._downTarget === this._stage;
+      const wasPinched = this._pinched;
+      this._downAt = null;
+      this._downTarget = null;
+      if (this._pointers.size === 0) this._pinched = false;
+      if (
+        this._pointers.size !== 0 ||
+        wasPinched ||
+        !onBackdrop ||
+        this._zoom !== 1 ||
+        !down
+      ) {
+        return;
+      }
+      if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 8) this._close();
+    });
+    this._stage.addEventListener("pointercancel", () => {
+      this._downAt = null;
+      this._downTarget = null;
+    });
+  }
+}
+
+customElements.define("vision-gallery-card", VisionGalleryCard);
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: "vision-gallery-card",
+  name: "Vision Gallery Card",
+  description: "Bundled LLM Vision gallery with GIF support and zoom",
+  preview: true,
+});

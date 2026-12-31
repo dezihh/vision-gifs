@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .config import get_options, validate_int
 from .const import CONF_DURATION, DOMAIN
+from .frontend import async_register_frontend, unregister_frontend
 from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
 
@@ -58,6 +59,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"Could not initialize Vision GIFs media directory: {err}"
         ) from err
 
+    await async_register_frontend(hass)
+
     async def _async_run_retention(_now: Any = None) -> None:
         try:
             await pipeline.cleanup()
@@ -91,6 +94,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 hass.services.async_remove(DOMAIN, service)
         if runtime is not None:
             await runtime["pipeline"].async_shutdown()
+        unregister_frontend(hass)
     return unload_ok
 
 
