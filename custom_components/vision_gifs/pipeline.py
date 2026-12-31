@@ -15,9 +15,11 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .config import DEFAULT_OPTIONS, safe_keyframe_stem
+from .config import DEFAULT_OPTIONS, resolve_clips_dir, safe_keyframe_stem
 from .const import (
     ATTACH_WINDOW,
+    CONF_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
@@ -93,6 +95,10 @@ def _cleanup_paths(paths: Iterable[Path]) -> None:
         _unlink_quiet(path)
 
 
+def _unlink_file_sync(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
 class VisionGIFsPipeline:
     """Coordinate recordings, GIF conversion and manifest updates."""
 
@@ -114,9 +120,15 @@ class VisionGIFsPipeline:
         self.hass = hass
         self.options = {**DEFAULT_OPTIONS, **dict(options)}
         self.media_dir = Path(self.options[CONF_MEDIA_DIR])
+        clips_dir = Path(
+            resolve_clips_dir(self.media_dir, self.options.get(CONF_CLIPS_DIR))
+        )
         self.manifest_lock = asyncio.Lock()
         self.store = ManifestStore(
-            hass, self.media_dir, manifest_lock=self.manifest_lock
+            hass,
+            self.media_dir,
+            clips_dir=clips_dir,
+            manifest_lock=self.manifest_lock,
         )
         self.ffmpeg_semaphore = asyncio.Semaphore(2)
         self._attach_lock = asyncio.Lock()
@@ -334,10 +346,21 @@ class VisionGIFsPipeline:
                     f"Could not create GIF for {camera_entity}: {err}"
                 ) from err
 
+            manifest_clip_path: str | None = str(clip_path)
+            if self.options.get(CONF_DELETE_CLIPS_AFTER_CONVERSION):
+                try:
+                    await self.hass.async_add_executor_job(_unlink_file_sync, clip_path)
+                except OSError as err:
+                    _LOGGER.warning(
+                        "Could not delete original clip %s: %s", clip_path, err
+                    )
+                else:
+                    manifest_clip_path = None
+
             entry = {
                 "clip_id": clip_id,
                 "camera_entity": camera_entity,
-                "clip_path": str(clip_path),
+                "clip_path": manifest_clip_path,
                 "gif_path": str(gif_path),
                 "created_at": created_at,
                 "finished_at": self._wall_clock(),

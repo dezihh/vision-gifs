@@ -597,16 +597,17 @@ async def test_cleanup_service_removes_only_expired_unattached(
         return_response=True,
     )
 
-    assert response == {"removed": 1}
+    assert response == {"removed": 2}
     assert not (tmp_path / "clips" / "old.mp4").exists()
     assert not (tmp_path / "gifs" / "old.gif").exists()
-    assert (tmp_path / "clips" / "old-attached.mp4").exists()
+    assert not (tmp_path / "clips" / "old-attached.mp4").exists()
     assert (tmp_path / "gifs" / "old-attached.gif").exists()
     assert (tmp_path / "clips" / "fresh.mp4").exists()
     assert (tmp_path / "gifs" / "fresh.gif").exists()
     assert foreign_file.read_bytes() == b"FOREIGN"
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {"old-attached", "fresh"}
+    assert manifest["old-attached"]["clip_path"] is None
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 

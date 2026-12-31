@@ -59,7 +59,9 @@ Options are available via **Configure** on the integration entry:
 
 | Option | Default | Range / validation |
 |---|---|---|
-| `media_dir` | `/media/vision_gifs` | Absolute path, no `..` segments; `/` and anything under `/etc` or `/config` are rejected. |
+| `media_dir` | `/media/vision_gifs` | Base directory for GIFs and the manifest. Absolute path, no `..` segments; `/` and anything under `/etc` or `/config` are rejected. |
+| `clips_dir` | `<media_dir>/clips` | Directory for original MP4 clips. Same path validation as `media_dir`. |
+| `delete_clips_after_conversion` | `false` | When enabled, the original MP4 clip is deleted immediately after the GIF is generated. The manifest entry then keeps `clip_path: null`. |
 | `cameras` | `[]` | Optional list of unique `camera.*` entity IDs (for example `camera.front`), matched by `^camera\.[a-z0-9_]+$`. Each configured camera gets a record button. |
 | `duration` | `15` | Recording duration in seconds, integer `2`–`120`. |
 | `fps` | `2` | GIF frames per second, integer `1`–`15`. |
@@ -173,7 +175,9 @@ actions:
 
 ### `vision_gifs.cleanup`
 
-Run the retention cleanup immediately. The service has no fields.
+Run the retention cleanup immediately. The service has no fields. `removed` is
+the number of deleted manifest entries plus retired original clips of attached
+entries.
 
 Response:
 
@@ -185,20 +189,25 @@ Response:
 
 ## Storage and retention
 
-Files are stored below `media_dir`:
+Files are stored as follows:
 
-- `<media_dir>/clips/<clip_id>.mp4` – recorded clip
+- `<clips_dir>/<clip_id>.mp4` – recorded clip (default `<media_dir>/clips`)
 - `<media_dir>/gifs/<clip_id>.gif` – generated GIF (or
   `<camera_slug>.<stem>.gif` after an attach with `key_frame`)
 - `<media_dir>/manifest.json` – atomic JSON manifest of all clips
 
+With `delete_clips_after_conversion` enabled, the MP4 clip is removed after a
+successful GIF conversion; the manifest keeps the entry with `clip_path: null`.
+
 Retention runs hourly in the background and on every `vision_gifs.cleanup`
 call. Only files referenced by manifest entries are considered, and only paths
-that resolve inside `media_dir` with an `.mp4` or `.gif` suffix are deleted.
-Unattached entries whose `finished_at` is older than `retention_days` are
-removed together with their files. Entries with `attached: true` are protected
-from retention and are kept permanently. Foreign files in the media
-directories are never touched, and symlinks escaping `media_dir` are ignored.
+that resolve inside `clips_dir` (for `.mp4`) or `<media_dir>/gifs` (for `.gif`)
+are deleted. Unattached entries whose `finished_at` is older than
+`retention_days` are removed together with their files. Entries with
+`attached: true` keep their GIF permanently, but their original MP4 clip is
+still deleted after `retention_days` and its manifest `clip_path` is cleared.
+Foreign files in the media directories are never touched, and symlinks escaping
+the managed directories are ignored.
 
 ## Limitations
 

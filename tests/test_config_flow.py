@@ -15,11 +15,15 @@ from custom_components.vision_gifs.config import (
     get_options,
     options_schema,
     safe_keyframe_stem,
+    validate_bool,
     validate_cameras,
+    validate_clips_dir,
     validate_media_dir,
 )
 from custom_components.vision_gifs.const import (
     CONF_CAMERAS,
+    CONF_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
@@ -86,10 +90,15 @@ async def test_options_flow_defaults_and_override(hass) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
     defaults = result["data_schema"]({})
-    assert defaults == DEFAULT_OPTIONS
+    assert defaults == {
+        **DEFAULT_OPTIONS,
+        CONF_CLIPS_DIR: "/media/vision_gifs/clips",
+    }
 
     new_options = {
         CONF_MEDIA_DIR: "/media/custom",
+        CONF_CLIPS_DIR: "/media/custom/mp4",
+        CONF_DELETE_CLIPS_AFTER_CONVERSION: True,
         CONF_DURATION: 30,
         CONF_FPS: 5,
         CONF_WIDTH: 800,
@@ -119,6 +128,12 @@ async def test_options_form_schema_is_frontend_serializable(hass) -> None:
     }
     assert fields[CONF_MEDIA_DIR]["type"] == "string"
     assert fields[CONF_MEDIA_DIR]["default"] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+    assert fields[CONF_CLIPS_DIR]["type"] == "string"
+    assert fields[CONF_CLIPS_DIR]["default"] == "/media/vision_gifs/clips"
+    delete_field = fields[CONF_DELETE_CLIPS_AFTER_CONVERSION]
+    assert delete_field["selector"] == {"boolean": {}}
+    assert delete_field["required"] is True
+    assert delete_field["default"] is False
 
     cameras_field = fields[CONF_CAMERAS]
     assert cameras_field["required"] is False
@@ -165,6 +180,8 @@ async def test_options_flow_accepts_frontend_number_values(hass) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
         CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_CLIPS_DIR: "/media/vision_gifs/clips",
+        CONF_DELETE_CLIPS_AFTER_CONVERSION: False,
         CONF_DURATION: 30,
         CONF_FPS: 5,
         CONF_WIDTH: 800,
@@ -264,6 +281,8 @@ async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
         (CONF_RETENTION_DAYS, 2.5),
         (CONF_RETENTION_DAYS, "3"),
         (CONF_RETENTION_DAYS, True),
+        (CONF_DELETE_CLIPS_AFTER_CONVERSION, "true"),
+        (CONF_DELETE_CLIPS_AFTER_CONVERSION, 1),
     ],
 )
 async def test_options_flow_rejects_invalid_value_per_field(hass, field, value) -> None:
@@ -312,6 +331,37 @@ def test_validate_media_dir() -> None:
             raise AssertionError(f"expected {bad!r} to be rejected")
 
 
+def test_validate_clips_dir() -> None:
+    assert validate_clips_dir("/media/vision_gifs/clips") == "/media/vision_gifs/clips"
+    assert validate_clips_dir(" /media/clips/ ") == "/media/clips"
+    for bad in (
+        "",
+        "clips",
+        "/media/../clips",
+        "/",
+        "/etc",
+        "/etc/sub",
+        "/config",
+        "/config/sub",
+        None,
+        5,
+    ):
+        try:
+            validate_clips_dir(bad)
+        except ValueError:
+            pass
+        else:  # pragma: no cover - assertion helper
+            raise AssertionError(f"expected {bad!r} to be rejected")
+
+
+def test_validate_bool() -> None:
+    assert validate_bool(True) is True
+    assert validate_bool(False) is False
+    for bad in (1, 0, "true", None, []):
+        with pytest.raises(vol.Invalid):
+            validate_bool(bad)
+
+
 def test_safe_keyframe_stem() -> None:
     assert safe_keyframe_stem("front_door") == "front_door"
     assert safe_keyframe_stem("front.door.gif") == "front.door"
@@ -327,13 +377,21 @@ def test_safe_keyframe_stem() -> None:
 
 def test_options_schema_defaults_and_validation() -> None:
     schema = options_schema(DEFAULT_OPTIONS)
-    assert schema({}) == DEFAULT_OPTIONS
-    try:
-        schema({CONF_MEDIA_DIR: "/"})
-    except vol.Invalid:
-        pass
-    else:  # pragma: no cover - assertion helper
-        raise AssertionError("expected invalid media_dir to fail")
+    assert schema({}) == {
+        **DEFAULT_OPTIONS,
+        CONF_CLIPS_DIR: "/media/vision_gifs/clips",
+    }
+    for bad in (
+        {CONF_MEDIA_DIR: "/"},
+        {CONF_CLIPS_DIR: "/config/clips"},
+        {CONF_DELETE_CLIPS_AFTER_CONVERSION: "yes"},
+    ):
+        try:
+            schema(bad)
+        except vol.Invalid:
+            pass
+        else:  # pragma: no cover - assertion helper
+            raise AssertionError(f"expected {bad!r} to fail")
 
 
 def test_get_options_merges_defaults() -> None:
@@ -341,6 +399,40 @@ def test_get_options_merges_defaults() -> None:
     options = get_options(entry)
     assert options[CONF_FPS] == 4
     assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+    assert options[CONF_CLIPS_DIR] == "/media/vision_gifs/clips"
+    assert options[CONF_DELETE_CLIPS_AFTER_CONVERSION] is False
+
+
+def test_get_options_derives_clips_dir_from_custom_media_dir() -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={CONF_MEDIA_DIR: "/media/custom"},
+    )
+    assert get_options(entry)[CONF_CLIPS_DIR] == "/media/custom/clips"
+
+
+async def test_options_flow_rejects_invalid_clips_dir(hass) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    for bad_dir in ("relative/clips", "/media/../etc", "/", "/etc/clips", "/config/x"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_MEDIA_DIR: "/media/vision_gifs",
+                CONF_CLIPS_DIR: bad_dir,
+                CONF_DURATION: 15,
+                CONF_FPS: 2,
+                CONF_WIDTH: 640,
+                CONF_RETENTION_DAYS: 7,
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {CONF_CLIPS_DIR: "invalid_clips_dir"}
+        assert entry.options == {}
 
 
 async def test_options_flow_cameras_default_empty_and_can_be_cleared(hass) -> None:

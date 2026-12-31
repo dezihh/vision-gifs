@@ -17,6 +17,8 @@
         "description": "Configure recording, GIF generation, retention, and record buttons.",
         "data": {
           "media_dir": "Media directory",
+          "clips_dir": "MP4 clips directory",
+          "delete_clips_after_conversion": "Delete original clip after GIF generation",
           "cameras": "Cameras for record buttons",
           "duration": "Recording duration (seconds)",
           "fps": "GIF frames per second",
@@ -27,6 +29,7 @@
     },
     "error": {
       "invalid_media_dir": "Media directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
+      "invalid_clips_dir": "Clips directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
       "invalid_value": "Invalid value for this option.",
       "invalid_cameras": "Cameras must be a list of unique camera entities such as camera.front, without duplicates."
     }

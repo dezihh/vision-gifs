@@ -18,10 +18,13 @@ from .config import (
     get_options,
     options_schema,
     validate_cameras,
+    validate_clips_dir,
     validate_media_dir,
 )
 from .const import (
     CONF_CAMERAS,
+    CONF_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
@@ -116,10 +119,23 @@ def _camera_selector() -> _FormEntitySelector:
     )
 
 
+class _FormBooleanSelector(selector.BooleanSelector):
+    """Boolean selector that only describes the field to the frontend."""
+
+    def __call__(self, data: Any) -> Any:
+        """Return the raw value for strict validation in the options schema."""
+        return data
+
+
 def _form_schema(values: dict[str, Any]) -> vol.Schema:
     """Return a frontend-serializable schema for displaying option defaults."""
     schema: dict[Any, Any] = {
         vol.Required(CONF_MEDIA_DIR, default=values[CONF_MEDIA_DIR]): str,
+        vol.Required(CONF_CLIPS_DIR, default=values[CONF_CLIPS_DIR]): str,
+        vol.Required(
+            CONF_DELETE_CLIPS_AFTER_CONVERSION,
+            default=values[CONF_DELETE_CLIPS_AFTER_CONVERSION],
+        ): _FormBooleanSelector(),
         vol.Optional(CONF_CAMERAS, default=values[CONF_CAMERAS]): _camera_selector(),
     }
     for field in _NUMERIC_FIELDS:
@@ -151,33 +167,45 @@ class VisionGIFsOptionsFlow(OptionsFlow):
         )
 
         if user_input is not None:
-            try:
-                media_dir = await self.hass.async_add_executor_job(
-                    validate_media_dir, user_input.get(CONF_MEDIA_DIR)
+            validated_dirs: dict[str, str] = {}
+            for field, validator in (
+                (CONF_MEDIA_DIR, validate_media_dir),
+                (CONF_CLIPS_DIR, validate_clips_dir),
+            ):
+                raw_value = (
+                    user_input[field] if field in user_input else defaults.get(field)
                 )
-            except ValueError:
-                errors[CONF_MEDIA_DIR] = "invalid_media_dir"
-            else:
+                try:
+                    validated_dirs[field] = await self.hass.async_add_executor_job(
+                        validator, raw_value
+                    )
+                except ValueError:
+                    errors[field] = f"invalid_{field}"
+            if not errors:
                 try:
                     validated = await self.hass.async_add_executor_job(
                         options_schema(defaults),
-                        {**normalized_input, CONF_MEDIA_DIR: media_dir},
+                        {**normalized_input, **validated_dirs},
                     )
                 except vol.Invalid as err:
                     field = next(
                         (str(part) for part in err.path if isinstance(part, str)),
                         "base",
                     )
-                    error_key = (
-                        "invalid_cameras" if field == CONF_CAMERAS else "invalid_value"
-                    )
+                    error_key = {
+                        CONF_CAMERAS: "invalid_cameras",
+                        CONF_MEDIA_DIR: "invalid_media_dir",
+                        CONF_CLIPS_DIR: "invalid_clips_dir",
+                    }.get(field, "invalid_value")
                     errors[field] = error_key
                 else:
                     return self.async_create_entry(title="", data=validated)
 
         values = {**defaults, **normalized_input}
-        if not isinstance(values.get(CONF_MEDIA_DIR), str):
-            values[CONF_MEDIA_DIR] = defaults[CONF_MEDIA_DIR]
+        if not isinstance(values.get(CONF_DELETE_CLIPS_AFTER_CONVERSION), bool):
+            values[CONF_DELETE_CLIPS_AFTER_CONVERSION] = defaults[
+                CONF_DELETE_CLIPS_AFTER_CONVERSION
+            ]
         for key in _NUMERIC_FIELDS:
             value = values.get(key)
             if isinstance(value, bool) or not isinstance(value, int):

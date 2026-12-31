@@ -11,13 +11,18 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 
 from .const import (
+    CLIPS_DIRNAME,
     CONF_CAMERAS,
+    CONF_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION,
     CONF_FPS,
     CONF_MEDIA_DIR,
     CONF_RETENTION_DAYS,
     CONF_WIDTH,
     DEFAULT_CAMERAS,
+    DEFAULT_CLIPS_DIR,
+    DEFAULT_DELETE_CLIPS_AFTER_CONVERSION,
     DEFAULT_DURATION,
     DEFAULT_FPS,
     DEFAULT_MEDIA_DIR,
@@ -27,6 +32,8 @@ from .const import (
 
 DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_MEDIA_DIR: DEFAULT_MEDIA_DIR,
+    CONF_CLIPS_DIR: DEFAULT_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION: DEFAULT_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION: DEFAULT_DURATION,
     CONF_FPS: DEFAULT_FPS,
     CONF_WIDTH: DEFAULT_WIDTH,
@@ -39,22 +46,38 @@ _KEYFRAME_STEM_RE = re.compile(r"^[\w.-]+$")
 _CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 
 
-def validate_media_dir(raw: Any) -> str:
-    """Validate and normalize a configured media directory."""
+def _validate_directory(raw: Any, name: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("media_dir must be a non-empty string")
+        raise ValueError(f"{name} must be a non-empty string")
     candidate = raw.strip()
     path = Path(candidate)
     if not path.is_absolute():
-        raise ValueError("media_dir must be an absolute path")
+        raise ValueError(f"{name} must be an absolute path")
     if ".." in path.parts:
-        raise ValueError("media_dir must not contain '..' segments")
+        raise ValueError(f"{name} must not contain '..' segments")
     resolved = path.resolve()
     if resolved == Path("/") or any(
         resolved.is_relative_to(forbidden) for forbidden in _FORBIDDEN_MEDIA_DIRS
     ):
-        raise ValueError(f"media_dir {resolved} is not allowed")
+        raise ValueError(f"{name} {resolved} is not allowed")
     return str(resolved)
+
+
+def validate_media_dir(raw: Any) -> str:
+    """Validate and normalize a configured media directory."""
+    return _validate_directory(raw, "media_dir")
+
+
+def validate_clips_dir(raw: Any) -> str:
+    """Validate and normalize a configured clips directory."""
+    return _validate_directory(raw, "clips_dir")
+
+
+def validate_bool(value: Any) -> bool:
+    """Validate that a value is a boolean without coercing other types."""
+    if not isinstance(value, bool):
+        raise vol.Invalid("expected boolean")
+    return value
 
 
 def validate_int(value: Any) -> int:
@@ -98,6 +121,13 @@ def _media_dir_field(value: Any) -> str:
         raise vol.Invalid("invalid_media_dir") from err
 
 
+def _clips_dir_field(value: Any) -> str:
+    try:
+        return validate_clips_dir(value)
+    except ValueError as err:
+        raise vol.Invalid("invalid_clips_dir") from err
+
+
 def _cameras_field(value: Any) -> list[str]:
     try:
         return validate_cameras(value)
@@ -105,14 +135,36 @@ def _cameras_field(value: Any) -> list[str]:
         raise vol.Invalid("invalid_cameras") from err
 
 
+def resolve_clips_dir(media_dir: Any, clips_dir: Any) -> str:
+    """Return the configured clips directory or the default below media_dir."""
+    if isinstance(clips_dir, str) and clips_dir.strip():
+        return clips_dir
+    return str(Path(str(media_dir)) / CLIPS_DIRNAME)
+
+
 def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     """Return the voluptuous schema for integration options."""
+    media_dir_default = defaults.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR)
+    clips_dir_default = resolve_clips_dir(
+        media_dir_default, defaults.get(CONF_CLIPS_DIR)
+    )
     return vol.Schema(
         {
             vol.Required(
                 CONF_MEDIA_DIR,
-                default=defaults.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR),
+                default=media_dir_default,
             ): _media_dir_field,
+            vol.Required(
+                CONF_CLIPS_DIR,
+                default=clips_dir_default,
+            ): _clips_dir_field,
+            vol.Required(
+                CONF_DELETE_CLIPS_AFTER_CONVERSION,
+                default=defaults.get(
+                    CONF_DELETE_CLIPS_AFTER_CONVERSION,
+                    DEFAULT_DELETE_CLIPS_AFTER_CONVERSION,
+                ),
+            ): validate_bool,
             vol.Required(
                 CONF_DURATION,
                 default=defaults.get(CONF_DURATION, DEFAULT_DURATION),
@@ -140,6 +192,9 @@ def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
 def get_options(entry: ConfigEntry) -> dict[str, Any]:
     """Return effective options for a config entry."""
     options = {**DEFAULT_OPTIONS, **dict(entry.options)}
+    options[CONF_CLIPS_DIR] = resolve_clips_dir(
+        options.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR), options.get(CONF_CLIPS_DIR)
+    )
     try:
         options[CONF_CAMERAS] = validate_cameras(options.get(CONF_CAMERAS))
     except ValueError:

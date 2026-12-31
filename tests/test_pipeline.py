@@ -11,7 +11,12 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.vision_gifs.config import DEFAULT_OPTIONS
-from custom_components.vision_gifs.const import CONF_DURATION, CONF_MEDIA_DIR
+from custom_components.vision_gifs.const import (
+    CONF_CLIPS_DIR,
+    CONF_DELETE_CLIPS_AFTER_CONVERSION,
+    CONF_DURATION,
+    CONF_MEDIA_DIR,
+)
 from custom_components.vision_gifs.ffmpeg import FFmpegError
 from custom_components.vision_gifs.pipeline import VisionGIFsPipeline
 
@@ -505,6 +510,87 @@ async def test_record_returns_after_first_content_poll_when_stability_disabled(
     assert result["status"] == "ready"
     assert clock.now == 0.0
     assert clock.delays == []
+
+
+async def test_record_deletes_original_clip_and_uses_custom_clips_dir(
+    hass, tmp_path: Path, monkeypatch
+) -> None:
+    clock = FakeClock()
+    clips_dir = tmp_path / "originals"
+    pipeline = VisionGIFsPipeline(
+        hass,
+        {
+            **DEFAULT_OPTIONS,
+            CONF_MEDIA_DIR: str(tmp_path / "media"),
+            CONF_CLIPS_DIR: str(clips_dir),
+            CONF_DELETE_CLIPS_AFTER_CONVERSION: True,
+        },
+        clock=clock,
+        sleep=clock.sleep,
+        uuid_factory=lambda: "clip-1",
+    )
+    await pipeline.async_setup()
+    recorded = _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    result = await pipeline.record("camera.front")
+
+    clip_path = clips_dir / "clip-1.mp4"
+    gif_path = tmp_path / "media" / "gifs" / "clip-1.gif"
+    assert result == {
+        "clip_id": "clip-1",
+        "camera_entity": "camera.front",
+        "gif_path": str(gif_path),
+        "status": "ready",
+    }
+    assert recorded[0]["filename"] == str(clip_path)
+    assert not clip_path.exists()
+    assert gif_path.read_bytes() == b"GIF"
+    manifest = json.loads(
+        (tmp_path / "media" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["clip-1"]["clip_path"] is None
+    assert manifest["clip-1"]["gif_path"] == str(gif_path)
+
+
+async def test_record_delete_clip_failure_logs_warning_and_keeps_path(
+    hass,
+    tmp_path: Path,
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock()
+    pipeline = VisionGIFsPipeline(
+        hass,
+        {
+            **DEFAULT_OPTIONS,
+            CONF_MEDIA_DIR: str(tmp_path),
+            CONF_DELETE_CLIPS_AFTER_CONVERSION: True,
+        },
+        clock=clock,
+        sleep=clock.sleep,
+        uuid_factory=lambda: "clip-1",
+    )
+    await pipeline.async_setup()
+    _register_camera_record(hass, _write_clip)
+    _make_ffmpeg(monkeypatch)
+
+    def failing_unlink(path: Path) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.pipeline._unlink_file_sync", failing_unlink
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = await pipeline.record("camera.front")
+
+    clip_path = tmp_path / "clips" / "clip-1.mp4"
+    assert result["status"] == "ready"
+    assert clip_path.exists()
+    assert "Could not delete original clip" in caplog.text
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["clip-1"]["clip_path"] == str(clip_path)
 
 
 async def test_record_cleanup_logs_unlink_error_and_keeps_path(
