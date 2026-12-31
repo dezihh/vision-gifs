@@ -1,0 +1,29 @@
+# Vision GIFs example dashboard for the LLM Vision path.
+#
+# Prerequisites:
+# - Vision GIFs is installed and loaded. Its bundled `vision-gallery-card` is
+#   served automatically at /vision_gifs/frontend/vision-gallery-card.js; do
+#   not add a separate Lovelace resource for it.
+# - LLM Vision stores its events with `store_in_timeline: true` and
+#   `vision_gifs.attach` attaches the GIF to each event (see
+#   examples/llm-vision-attach.yaml).
+#
+# Replace the placeholder camera entity with one of your cameras. You can add
+# the gallery card to an existing dashboard instead of using this whole view.
+
+title: Camera events
+views:
+  - title: LLM Vision events
+    path: camera-events
+    icon: mdi:image-multiple
+    cards:
+      - type: picture-entity
+        entity: camera.front_door
+        camera_view: live
+        name: Front door (live)
+
+      - type: custom:vision-gallery-card
+        header: LLM Vision events
+        limit: 8
+        days: 7
+        cameras: []

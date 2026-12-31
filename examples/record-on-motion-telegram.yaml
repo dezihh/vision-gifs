@@ -1,0 +1,61 @@
+# Vision GIFs example: record a GIF preview on motion and send it to Telegram.
+#
+# Requirements:
+# - Home Assistant's Telegram Bot integration is configured (Settings →
+#   Devices & services → Add integration → Telegram Bot) with a bot and chat.
+# - Replace `camera.front_door`, `binary_sensor.front_door_motion`, and
+#   `notify.telegram_bot_chat` with the entities from your installation.
+#
+# `telegram_bot.send_animation` uploads the local GIF file (the `gif_path`
+# returned by `vision_gifs.record`) and shows it as an animated Telegram
+# message. Use the Telegram notify entity in `entity_id` (or, depending on
+# your Telegram Bot setup, `config_entry_id` and `chat_id`).
+
+- alias: Record GIF preview on front door motion (Telegram)
+  description: Record a 15 second clip and send the GIF preview to Telegram.
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.front_door_motion
+      from: "off"
+      to: "on"
+  conditions: []
+  actions:
+    - alias: Record GIF preview
+      action: vision_gifs.record
+      data:
+        camera_entity: camera.front_door
+        duration: 15
+      response_variable: gif_result
+      continue_on_error: true
+
+    - alias: Send the GIF preview to Telegram
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and gif_result.gif_path | default('') != '' }}
+      then:
+        - alias: Send GIF to Telegram
+          action: telegram_bot.send_animation
+          data:
+            entity_id: notify.telegram_bot_chat
+            file: "{{ gif_result.gif_path }}"
+            caption: "Front door motion — GIF preview recorded"
+
+    - alias: Notify on recording failure
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is not defined
+               or gif_result is none
+               or gif_result.status | default('') != 'ready' }}
+      then:
+        - alias: Send failure message to Telegram
+          action: telegram_bot.send_message
+          data:
+            entity_id: notify.telegram_bot_chat
+            message: "Front door GIF preview could not be recorded."
