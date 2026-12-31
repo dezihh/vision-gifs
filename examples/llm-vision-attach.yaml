@@ -7,9 +7,11 @@
 #   setup.
 # - `vision_gifs` never reads LLM Vision's `events.db` and does not modify
 #   LLM Vision. It only receives a `key_frame` value via `vision_gifs.attach`.
-# - `vision_gifs.record` must have run for the same camera first. `attach`
-#   picks the newest unattached GIF of that camera that finished within the
-#   last 180 seconds and renames it to `<camera_slug>.<key_frame_stem>.gif`.
+# - `vision_gifs.record` and `llmvision.stream_analyzer` run in parallel so
+#   both observe the same moments. `attach` runs after both complete and needs
+#   a ready GIF for the same camera from `vision_gifs.record`; it picks the
+#   newest unattached GIF of that camera that finished within the last 180
+#   seconds and renames it to `<camera_slug>.<key_frame_stem>.gif`.
 # - If the LLM Vision analysis takes longer than 180 seconds after the GIF
 #   finished, `attach` finds no candidate and returns `attached: false`.
 # - LLM Vision is optional. The core record/cleanup/attach services work
@@ -35,9 +37,10 @@
 # camera or motion sensor, and `response.key_frame` is the key frame path
 # returned by `llmvision.stream_analyzer` (for example `/media/.../...`).
 #
-# Variant B (active): standalone automation that records a GIF, calls
-# `llmvision.stream_analyzer` with `response_variable: response`, and attaches
-# the newest ready GIF to `response.key_frame`.
+# Variant B (active): standalone automation that records a GIF and calls
+# `llmvision.stream_analyzer` in parallel, then attaches the newest ready GIF
+# to `response.key_frame`. Running both actions at the same time keeps the GIF
+# and the AI description focused on the same event.
 
 - alias: Attach Vision GIFs preview to LLM Vision key frame
   description: Record a GIF, analyze the event with LLM Vision, and attach the GIF to the returned key frame.
@@ -50,22 +53,15 @@
       to: "on"
   conditions: []
   actions:
-    - alias: Record GIF preview
-      action: vision_gifs.record
-      data:
-        camera_entity: camera.front_door
-        duration: 15
-      response_variable: gif_result
-      continue_on_error: true
+    - parallel:
+        - alias: Record GIF preview
+          action: vision_gifs.record
+          data:
+            camera_entity: camera.front_door
+            duration: 15
+          response_variable: gif_result
+          continue_on_error: true
 
-    - alias: Analyze event with LLM Vision and attach the GIF
-      if:
-        - condition: template
-          value_template: >-
-            {{ gif_result is defined
-               and gif_result is not none
-               and gif_result.status | default('') == 'ready' }}
-      then:
         - alias: Analyze event with LLM Vision
           action: llmvision.stream_analyzer
           data:
@@ -81,16 +77,19 @@
           response_variable: response
           continue_on_error: true
 
-        - alias: Attach GIF to LLM Vision key frame
-          if:
-            - condition: template
-              value_template: >-
-                {{ response is defined
-                   and response is not none
-                   and response.key_frame | default('') != '' }}
-          then:
-            - action: vision_gifs.attach
-              data:
-                camera_entity: camera.front_door
-                key_frame: "{{ response.key_frame }}"
-              response_variable: gif_attachment
+    - alias: Attach GIF to LLM Vision key frame
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and response is defined
+               and response is not none
+               and response.key_frame | default('') != '' }}
+      then:
+        - action: vision_gifs.attach
+          data:
+            camera_entity: camera.front_door
+            key_frame: "{{ response.key_frame }}"
+          response_variable: gif_attachment

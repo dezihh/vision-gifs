@@ -175,22 +175,15 @@ The complete ready-to-copy file is
       to: "on"
   conditions: []
   actions:
-    - alias: Record GIF preview
-      action: vision_gifs.record
-      data:
-        camera_entity: camera.front_door
-        duration: 15
-      response_variable: gif_result
-      continue_on_error: true
+    - parallel:
+        - alias: Record GIF preview
+          action: vision_gifs.record
+          data:
+            camera_entity: camera.front_door
+            duration: 15
+          response_variable: gif_result
+          continue_on_error: true
 
-    - alias: Analyze event with LLM Vision and attach the GIF
-      if:
-        - condition: template
-          value_template: >-
-            {{ gif_result is defined
-               and gif_result is not none
-               and gif_result.status | default('') == 'ready' }}
-      then:
         - alias: Analyze event with LLM Vision
           action: llmvision.stream_analyzer
           data:
@@ -206,25 +199,30 @@ The complete ready-to-copy file is
           response_variable: response
           continue_on_error: true
 
-        - alias: Attach GIF to LLM Vision key frame
-          if:
-            - condition: template
-              value_template: >-
-                {{ response is defined
-                   and response is not none
-                   and response.key_frame | default('') != '' }}
-          then:
-            - action: vision_gifs.attach
-              data:
-                camera_entity: camera.front_door
-                key_frame: "{{ response.key_frame }}"
-              response_variable: gif_attachment
+    - alias: Attach GIF to LLM Vision key frame
+      if:
+        - condition: template
+          value_template: >-
+            {{ gif_result is defined
+               and gif_result is not none
+               and gif_result.status | default('') == 'ready'
+               and response is defined
+               and response is not none
+               and response.key_frame | default('') != '' }}
+      then:
+        - action: vision_gifs.attach
+          data:
+            camera_entity: camera.front_door
+            key_frame: "{{ response.key_frame }}"
+          response_variable: gif_attachment
 ```
 
 Notes:
 
-- `vision_gifs.record` must have run for the **same camera** first. Attach uses
-  the newest unattached, finished GIF of that camera within 180 seconds.
+- `vision_gifs.record` and `llmvision.stream_analyzer` run in parallel so the
+  GIF and the AI description cover the same moments. `vision_gifs.attach` runs
+  after both finish; it needs a ready GIF for the **same camera** and picks the
+  newest unattached, finished GIF of that camera within 180 seconds.
 - Use `response.key_frame` from `llmvision.stream_analyzer`. The integration
   renames the GIF to `<camera_slug>.<keyframe_stem>.gif` and the timeline event
   keeps the LLM Vision key frame.

@@ -31,6 +31,10 @@ When options are saved, a derived `clips_dir` is stored as a concrete path.
 Changing `media_dir` later does not move an existing `clips_dir` automatically;
 update `clips_dir` explicitly if needed.
 
+The default `/media/vision_gifs` assumes that `/media` is the media folder
+(Home Assistant OS or Docker). Custom folders outside your media folders must
+be listed in `allowlist_external_dirs`.
+
 ## Entities
 
 For each entry in the `cameras` option, the integration creates a **Record**
