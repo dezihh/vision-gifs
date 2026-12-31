@@ -53,6 +53,13 @@ def test_strings_match_english_translation() -> None:
     assert strings["config"]["abort"]["already_configured"]
 
 
+def test_strings_have_no_raw_angle_brackets() -> None:
+    strings = _load_json(INTEGRATION / "strings.json")
+    english = _load_json(INTEGRATION / "translations" / "en.json")
+    for translations in (strings, english):
+        assert "<" not in json.dumps(translations)
+
+
 def test_hacs_manifest() -> None:
     hacs = _load_json(ROOT / "hacs.json")
     assert hacs["name"] == "Vision GIFs"
