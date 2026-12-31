@@ -43,4 +43,4 @@ attach:
 
 cleanup:
   name: Cleanup GIFs
-  description: Delete expired unattached clips and GIFs according to the retention setting.
+  description: Delete expired unattached entries together with their files and expired original clips according to the retention setting.

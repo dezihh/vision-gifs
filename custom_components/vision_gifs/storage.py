@@ -37,21 +37,19 @@ class ManifestStore:
         hass: HomeAssistant,
         media_dir: str | Path,
         *,
+        clips_dir: str | Path | None = None,
         manifest_lock: asyncio.Lock | None = None,
     ) -> None:
-        """Initialize the store for the given media directory."""
+        """Initialize the store for the given media and clips directories."""
         self.hass = hass
         self.media_dir = Path(media_dir)
-        self.clips_dir = self.media_dir / CLIPS_DIRNAME
+        self.clips_dir = (
+            Path(clips_dir) if clips_dir is not None else self.media_dir / CLIPS_DIRNAME
+        )
         self.gifs_dir = self.media_dir / GIFS_DIRNAME
         self.manifest_path = self.media_dir / MANIFEST_FILENAME
         self.manifest_lock = manifest_lock or asyncio.Lock()
         self._entries: dict[str, dict[str, Any]] = {}
-
-    @property
-    def managed_root(self) -> Path:
-        """Return the resolved media root used for containment checks."""
-        return self.media_dir.resolve()
 
     def ensure_dirs(self) -> None:
         """Create the media, clips and gifs directories."""
@@ -198,34 +196,37 @@ class ManifestStore:
             resolved = candidate.resolve()
         except OSError, RuntimeError:
             return None
-        if resolved.suffix.lower() not in _ALLOWED_SUFFIXES:
+        suffix = resolved.suffix.lower()
+        if suffix not in _ALLOWED_SUFFIXES:
             return None
-        if not resolved.is_relative_to(self.managed_root):
+        root = self.clips_dir.resolve() if suffix == ".mp4" else self.gifs_dir.resolve()
+        if not resolved.is_relative_to(root):
             return None
         return resolved
+
+    def _unlink_managed(self, resolved: Path) -> None:
+        try:
+            resolved.unlink(missing_ok=True)
+        except OSError as err:
+            _LOGGER.warning("Could not delete %s: %s", resolved, err)
 
     def _remove_entry_files(self, entry: Mapping[str, Any]) -> None:
         for key in ("clip_path", "gif_path"):
             resolved = self._managed_path(entry.get(key))
-            if resolved is None:
-                continue
-            try:
-                resolved.unlink(missing_ok=True)
-            except OSError as err:
-                _LOGGER.warning("Could not delete %s: %s", resolved, err)
+            if resolved is not None:
+                self._unlink_managed(resolved)
 
     def cleanup_expired_sync(
         self,
         retention_days: int,
         now_ts: float | None = None,
     ) -> int:
-        """Delete expired unattached entries and their files synchronously."""
+        """Delete expired unattached entries and expired clip files."""
         now = time.time() if now_ts is None else now_ts
         cutoff = now - retention_days * _SECONDS_PER_DAY
         expired_ids: list[str] = []
+        clip_only_paths: dict[str, Path] = {}
         for clip_id, entry in self._entries.items():
-            if entry.get("attached") is True:
-                continue
             finished_at = entry.get("finished_at")
             if isinstance(finished_at, bool) or not isinstance(
                 finished_at, (int, float)
@@ -233,22 +234,39 @@ class ManifestStore:
                 continue
             if finished_at >= cutoff:
                 continue
+            if entry.get("attached") is True:
+                resolved = self._managed_path(entry.get("clip_path"))
+                if resolved is not None and resolved.suffix.lower() == ".mp4":
+                    clip_only_paths[clip_id] = resolved
+                continue
             expired_ids.append(clip_id)
-        if not expired_ids:
+        if not expired_ids and not clip_only_paths:
             return 0
         removed_entries = {
             clip_id: self._entries.pop(clip_id)
             for clip_id in expired_ids
             if clip_id in self._entries
         }
+        clip_updates = {
+            clip_id: self._entries[clip_id].get("clip_path")
+            for clip_id in clip_only_paths
+            if clip_id in self._entries
+        }
+        for clip_id in clip_updates:
+            self._entries[clip_id]["clip_path"] = None
         try:
             self.save_sync()
         except Exception:
             self._entries.update(removed_entries)
+            for clip_id, previous_clip in clip_updates.items():
+                self._entries[clip_id]["clip_path"] = previous_clip
             raise
         for entry in removed_entries.values():
             self._remove_entry_files(entry)
-        return len(expired_ids)
+        for clip_id, resolved in clip_only_paths.items():
+            if clip_id in clip_updates:
+                self._unlink_managed(resolved)
+        return len(removed_entries) + len(clip_updates)
 
     async def cleanup_expired(
         self,
