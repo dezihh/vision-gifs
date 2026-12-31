@@ -16,14 +16,24 @@
         "title": "Vision GIFs options",
         "description": "Configure recording, GIF generation, retention, and record buttons.",
         "data": {
-          "media_dir": "Media directory",
-          "clips_dir": "MP4 clips directory",
-          "delete_clips_after_conversion": "Delete original clip after GIF generation",
+          "media_dir": "GIF location (media directory)",
+          "clips_dir": "Original MP4 location (clips directory)",
+          "delete_clips_after_conversion": "Delete original MP4 clip immediately after GIF creation",
           "cameras": "Cameras for record buttons",
           "duration": "Recording duration (seconds)",
           "fps": "GIF frames per second",
           "width": "GIF width (pixels)",
           "retention_days": "Retention (days)"
+        },
+        "data_description": {
+          "media_dir": "Base folder for generated GIFs (gifs/ subfolder) and manifest.json. Default: /media/vision_gifs.",
+          "clips_dir": "Folder for original recorded MP4 clips. Default: <media_dir>/clips. Must be an absolute path without '..', not '/', and not under /etc or /config.",
+          "delete_clips_after_conversion": "When enabled, the original MP4 clip is deleted right after the GIF is generated; the GIF stays. When disabled, clips are removed after the retention period.",
+          "cameras": "One record button is created for each selected camera.",
+          "duration": "Recording duration in seconds (2-120).",
+          "fps": "Frames per second for the generated GIF (1-15).",
+          "width": "GIF width in pixels (160-1920); height follows the camera aspect ratio.",
+          "retention_days": "Days after which unattached entries and original MP4 clips of attached entries are removed (1-90). Attached GIFs stay protected."
         }
       }
     },
