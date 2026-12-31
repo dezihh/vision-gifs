@@ -27,3 +27,4 @@ views:
         limit: 8
         days: 7
         cameras: []
+        media_ratio: 40

@@ -254,6 +254,7 @@ header: LLM Vision events
 limit: 8
 days: 7
 cameras: []
+media_ratio: 40
 ```
 
 A fuller sample dashboard is in
@@ -267,6 +268,7 @@ Card options:
 | `limit` | `8` | Number of timeline events to fetch. |
 | `days` | `7` | Only show events from the last N days. |
 | `cameras` | `[]` | Optional list of `camera.*` entity IDs to filter events. |
+| `media_ratio` | `—` (max 280 px) | Percentage of each desktop event row used by the image column (clamped to 10–90); the text column takes the rest. Omit to keep the default layout. On screens ≤ 600 px the layout stacks vertically. |
 | `media_root` | `vision_gifs` | Folder below the Home Assistant local media source (`/media`) that contains `gifs/`. Set it to the `media_dir` path relative to `/media` if you changed the default. |
 
 The card reads `/api/llmvision/timeline/events?limit=...&days=...` using the

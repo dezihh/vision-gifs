@@ -58,6 +58,7 @@ class VisionGalleryCard extends HTMLElement {
         header: "AI Analysis",
         cameras: [],
         media_root: DEFAULT_MEDIA_ROOT,
+        media_ratio: null,
       },
       config || {}
     );
@@ -95,7 +96,7 @@ class VisionGalleryCard extends HTMLElement {
           ha-card { padding: 12px; }
           .hdr { font-size: 1.15em; font-weight: 600; margin: 0 0 8px 4px; color: var(--primary-text-color); }
           .grid { display: grid; gap: 12px; }
-          .ev { display: grid; grid-template-columns: minmax(160px, 280px) 1fr; gap: 12px; align-items: start; padding: 10px; border-radius: 14px; background: var(--secondary-background-color, #222); cursor: zoom-in; }
+          .ev { display: grid; grid-template-columns: minmax(160px, var(--media-col, 280px)) minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px; border-radius: 14px; background: var(--secondary-background-color, #222); cursor: zoom-in; }
           @media (max-width: 600px) { .ev { grid-template-columns: 1fr; } }
           .ev .media { position: relative; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; background: #000; }
           .ev .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -149,6 +150,15 @@ class VisionGalleryCard extends HTMLElement {
     }
     this._header.textContent = this.config.header || "";
     this._header.style.display = this.config.header ? "" : "none";
+    const rawRatio = this.config.media_ratio;
+    const ratio =
+      rawRatio === null || rawRatio === undefined || rawRatio === ""
+        ? NaN
+        : Number.parseFloat(String(rawRatio).replace("%", ""));
+    this._grid.style.setProperty(
+      "--media-col",
+      Number.isFinite(ratio) ? Math.min(90, Math.max(10, ratio)) + "%" : "280px"
+    );
   }
 
   async _fetch() {
