@@ -202,6 +202,9 @@ class VisionGIFsOptionsFlow(OptionsFlow):
                     return self.async_create_entry(title="", data=validated)
 
         values = {**defaults, **normalized_input}
+        for key in (CONF_MEDIA_DIR, CONF_CLIPS_DIR):
+            if not isinstance(values.get(key), str):
+                values[key] = defaults[key]
         if not isinstance(values.get(CONF_DELETE_CLIPS_AFTER_CONVERSION), bool):
             values[CONF_DELETE_CLIPS_AFTER_CONVERSION] = defaults[
                 CONF_DELETE_CLIPS_AFTER_CONVERSION

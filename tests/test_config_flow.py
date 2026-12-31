@@ -14,12 +14,14 @@ from custom_components.vision_gifs.config import (
     DEFAULT_OPTIONS,
     get_options,
     options_schema,
+    resolve_clips_dir,
     safe_keyframe_stem,
     validate_bool,
     validate_cameras,
     validate_clips_dir,
     validate_media_dir,
 )
+from custom_components.vision_gifs.config_flow import VisionGIFsOptionsFlow
 from custom_components.vision_gifs.const import (
     CONF_CAMERAS,
     CONF_CLIPS_DIR,
@@ -548,3 +550,70 @@ def test_get_options_handles_missing_or_invalid_cameras() -> None:
         options={CONF_CAMERAS: ["camera.front"]},
     )
     assert get_options(entry)[CONF_CAMERAS] == ["camera.front"]
+
+
+def test_resolve_clips_dir_falls_back_to_media_dir() -> None:
+    assert resolve_clips_dir("/media/custom", None) == "/media/custom/clips"
+    assert resolve_clips_dir("/media/custom", "") == "/media/custom/clips"
+    assert resolve_clips_dir("/media/custom", "   ") == "/media/custom/clips"
+    assert resolve_clips_dir("/media/custom", "/media/other") == "/media/other"
+
+
+async def test_options_flow_keeps_delete_clips_setting_when_field_omitted(
+    hass,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={CONF_DELETE_CLIPS_AFTER_CONVERSION: True},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA_DIR: "/media/vision_gifs",
+            CONF_DURATION: 15,
+            CONF_FPS: 2,
+            CONF_WIDTH: 640,
+            CONF_RETENTION_DAYS: 7,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_DELETE_CLIPS_AFTER_CONVERSION] is True
+    assert entry.options[CONF_CLIPS_DIR] == "/media/vision_gifs/clips"
+
+
+@pytest.mark.parametrize(
+    ("field", "error"),
+    [
+        (CONF_MEDIA_DIR, "invalid_media_dir"),
+        (CONF_CLIPS_DIR, "invalid_clips_dir"),
+    ],
+)
+async def test_options_flow_redisplay_defaults_non_string_dirs(
+    hass, field, error
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+    flow = VisionGIFsOptionsFlow()
+    flow.hass = hass
+    flow.handler = entry.entry_id
+
+    payload = {
+        CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_CLIPS_DIR: "/media/vision_gifs/clips",
+        CONF_DURATION: 15,
+        CONF_FPS: 2,
+        CONF_WIDTH: 640,
+        CONF_RETENTION_DAYS: 7,
+        field: None,
+    }
+    result = await flow.async_step_init(payload)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: error}
+    assert entry.options == {}

@@ -699,9 +699,7 @@ async def test_cleanup_save_failure_rolls_back_attached_clip_update(
     assert store.load_sync() == {"old": entry}
 
 
-async def test_cleanup_rejects_mp4_in_gifs_dir_and_gif_in_clips_dir(
-    hass, tmp_path: Path
-) -> None:
+async def test_cleanup_rejects_mp4_in_gifs_dir(hass, tmp_path: Path) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_ensure_dirs()
     misplaced_mp4 = store.gifs_dir / "misplaced.mp4"
@@ -725,3 +723,90 @@ async def test_cleanup_rejects_mp4_in_gifs_dir_and_gif_in_clips_dir(
     assert removed == 0
     assert misplaced_mp4.exists()
     assert normal_gif.exists()
+
+
+async def test_cleanup_keeps_expired_attached_entry_without_clip(
+    hass, tmp_path: Path
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    gif = store.gif_path("old")
+    gif.write_bytes(b"gif")
+    await store.async_add(
+        _entry(
+            "old",
+            tmp_path,
+            clip_path=None,
+            gif_path=str(gif),
+            created_at=100.0,
+            finished_at=100.0,
+            attached=True,
+        )
+    )
+
+    removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 0
+    assert gif.read_bytes() == b"gif"
+    entry = await store.async_get("old")
+    assert entry is not None
+    assert entry["clip_path"] is None
+
+
+async def test_cleanup_ignores_non_mp4_clip_path_on_attached_entry(
+    hass, tmp_path: Path
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    gif = store.gif_path("old")
+    gif.write_bytes(b"gif")
+    await store.async_add(
+        _entry(
+            "old",
+            tmp_path,
+            clip_path=str(gif),
+            gif_path=str(gif),
+            created_at=100.0,
+            finished_at=100.0,
+            attached=True,
+        )
+    )
+
+    removed = await store.cleanup_expired(7, now_ts=100.0 + 8 * DAY)
+
+    assert removed == 0
+    assert gif.read_bytes() == b"gif"
+    entry = await store.async_get("old")
+    assert entry is not None
+    assert entry["clip_path"] == str(gif)
+
+
+async def test_cleanup_is_idempotent_after_attached_clip_retired(
+    hass, tmp_path: Path
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    clip = store.clip_path("old")
+    gif = store.gif_path("old")
+    clip.write_bytes(b"clip")
+    gif.write_bytes(b"gif")
+    await store.async_add(
+        _entry(
+            "old",
+            tmp_path,
+            created_at=100.0,
+            finished_at=100.0,
+            attached=True,
+        )
+    )
+    now = 100.0 + 8 * DAY
+
+    assert await store.cleanup_expired(7, now_ts=now) == 1
+    assert await store.cleanup_expired(7, now_ts=now) == 0
+
+    assert not clip.exists()
+    assert gif.read_bytes() == b"gif"
+    entry = await store.async_get("old")
+    assert entry is not None
+    assert entry["attached"] is True
+    assert entry["clip_path"] is None
