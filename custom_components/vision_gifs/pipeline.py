@@ -35,7 +35,7 @@ from .const import (
 )
 from .ffmpeg import FFmpegError, build_ffmpeg_args, run_ffmpeg
 from .filesystem import resolve_within, unlink_quiet
-from .storage import ManifestStore
+from .storage import ManifestEntry, ManifestStore
 
 _LOGGER = logging.getLogger(__name__)
 ATTR_CAMERA_ENTITY = "camera_entity"
@@ -303,7 +303,7 @@ class VisionGIFsPipeline:
         camera_entity: str,
         clip_id: str,
         **changes: Any,
-    ) -> dict[str, Any]:
+    ) -> ManifestEntry:
         try:
             return await self.store.async_update(clip_id, **changes)
         except Exception as err:
@@ -313,11 +313,11 @@ class VisionGIFsPipeline:
 
     def _select_attach_candidate(
         self,
-        entries: list[dict[str, Any]],
+        entries: list[ManifestEntry],
         camera_entity: str,
-    ) -> dict[str, Any] | None:
+    ) -> ManifestEntry | None:
         now_ts = self._wall_clock()
-        best: dict[str, Any] | None = None
+        best: ManifestEntry | None = None
         best_finished: float | None = None
         for entry in entries:
             if entry.get("attached") is not False:
@@ -406,7 +406,7 @@ class VisionGIFsPipeline:
                 else:
                     manifest_clip_path = None
 
-            entry = {
+            entry: ManifestEntry = {
                 "clip_id": clip_id,
                 "camera_entity": camera_entity,
                 "clip_path": manifest_clip_path,
