@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -101,11 +103,19 @@ async def test_atomic_save_uses_tmp_and_replace(
     monkeypatch.setattr(storage_module.os, "replace", recording_replace)
 
     await store.async_add(_entry("abc", tmp_path))
+    await store.async_update("abc", attached=True)
 
-    assert replacements == [
-        (tmp_path / "manifest.json.tmp", tmp_path / "manifest.json")
-    ]
-    assert not (tmp_path / "manifest.json.tmp").exists()
+    assert len(replacements) == 2
+    assert all(dst == tmp_path / "manifest.json" for _, dst in replacements)
+    temp_paths = [src for src, _ in replacements]
+    assert all(
+        src.parent == tmp_path
+        and src.name.startswith("manifest.json.")
+        and src.name.endswith(".tmp")
+        for src in temp_paths
+    )
+    assert temp_paths[0] != temp_paths[1]
+    assert list(tmp_path.glob("manifest.json.*.tmp")) == []
 
 
 async def test_save_failure_cleans_tmp_and_rolls_back(
@@ -124,8 +134,83 @@ async def test_save_failure_cleans_tmp_and_rolls_back(
     with pytest.raises(OSError):
         await store.async_add(_entry("abc", tmp_path))
 
+    assert list(tmp_path.glob("manifest.json.*.tmp")) == []
     assert not (tmp_path / "manifest.json.tmp").exists()
     assert await store.async_list() == []
+
+
+async def test_cancelled_save_waits_for_executor_and_rolls_back(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    real_save = store.save_sync
+
+    def blocking_save(entries=None) -> None:
+        started.set()
+        try:
+            release.wait(timeout=5)
+            real_save(entries)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(store, "save_sync", blocking_save)
+
+    task = asyncio.create_task(store.async_add(_entry("abc", tmp_path)))
+    try:
+        assert await hass.async_add_executor_job(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert store.manifest_lock.locked()
+    finally:
+        release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await hass.async_add_executor_job(finished.wait, 5)
+    assert not store.manifest_lock.locked()
+    assert await store.async_list() == []
+    assert store.load_sync() == {}
+    assert list(tmp_path.glob("manifest.json.*.tmp")) == []
+
+
+async def test_cancelled_save_with_failing_executor_raises_cancelled(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_save(entries=None) -> None:
+        started.set()
+        release.wait(timeout=5)
+        raise OSError("save failed")
+
+    monkeypatch.setattr(store, "save_sync", blocking_save)
+
+    task = asyncio.create_task(store.async_add(_entry("abc", tmp_path)))
+    try:
+        assert await hass.async_add_executor_job(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not store.manifest_lock.locked()
+    assert await store.async_list() == []
+    assert store.load_sync() == {}
 
 
 async def test_update_save_failure_rolls_back_in_memory(
@@ -543,17 +628,29 @@ async def test_cleanup_skips_paths_that_fail_resolution(
     assert await store.async_list() == []
 
 
-async def test_save_failure_ignores_tmp_cleanup_error(hass, tmp_path: Path) -> None:
+async def test_save_failure_ignores_tmp_cleanup_error(
+    hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_ensure_dirs()
-    tmp_dir = tmp_path / "manifest.json.tmp"
-    tmp_dir.mkdir()
+    real_unlink = Path.unlink
 
-    with pytest.raises(OSError):
+    def failing_replace(src, dst):
+        raise OSError("replace failed")
+
+    def failing_unlink(self, *args, **kwargs):
+        if self.parent == tmp_path and self.name.endswith(".tmp"):
+            raise OSError("unlink failed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(storage_module.os, "replace", failing_replace)
+    monkeypatch.setattr(Path, "unlink", failing_unlink)
+
+    with pytest.raises(OSError, match="replace failed"):
         await store.async_save()
 
-    assert tmp_dir.is_dir()
     assert not store.manifest_path.exists()
+    assert len(list(tmp_path.glob("manifest.json.*.tmp"))) == 1
 
 
 async def test_cleanup_skips_relative_manifest_paths(hass, tmp_path: Path) -> None:

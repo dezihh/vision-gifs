@@ -7,8 +7,9 @@ import copy
 import json
 import logging
 import os
+import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -92,25 +93,43 @@ class ManifestStore:
             entries[clip_id] = entry
         return entries
 
-    def save_sync(self) -> None:
-        """Write the manifest atomically using a temporary file and os.replace."""
+    def save_sync(self, entries: Mapping[str, dict[str, Any]] | None = None) -> None:
+        """Write the manifest atomically using a unique temporary file."""
         self.media_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.manifest_path.with_name(f"{self.manifest_path.name}.tmp")
+        payload = self._entries if entries is None else entries
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{self.manifest_path.name}.",
+            suffix=".tmp",
+            dir=self.media_dir,
+        )
+        tmp_path = Path(tmp_name)
         try:
-            with open(tmp_path, "w", encoding="utf-8") as handle:
-                json.dump(self._entries, handle, indent=2, sort_keys=True)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, sort_keys=True)
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_path, self.manifest_path)
-        except OSError:
+        except BaseException:
             _unlink_quiet(tmp_path)
+            raise
+
+    async def _async_run_executor(self, func: Callable[..., Any], *args: Any) -> Any:
+        """Run an executor job while keeping the manifest lock held on cancel."""
+        future = self.hass.async_add_executor_job(func, *args)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            try:
+                await future
+            except Exception:
+                pass
             raise
 
     async def async_load(self) -> None:
         """Load the manifest in the executor."""
         async with self.manifest_lock:
-            self._entries = await self.hass.async_add_executor_job(self.load_sync)
+            self._entries = await self._async_run_executor(self.load_sync)
 
     async def async_save(self) -> None:
         """Persist the manifest in the executor."""
@@ -118,7 +137,16 @@ class ManifestStore:
             await self._async_save_locked()
 
     async def _async_save_locked(self) -> None:
-        await self.hass.async_add_executor_job(self.save_sync)
+        snapshot = copy.deepcopy(self._entries)
+        await self._async_run_executor(self.save_sync, snapshot)
+
+    async def _async_restore_after_failed_save(self) -> None:
+        """Best-effort disk restore after a failed or cancelled save."""
+        snapshot = copy.deepcopy(self._entries)
+        try:
+            await self._async_run_executor(self.save_sync, snapshot)
+        except (Exception, asyncio.CancelledError) as err:
+            _LOGGER.warning("Could not restore manifest after failed save: %s", err)
 
     async def async_add(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         """Add a manifest entry for a clip."""
@@ -132,8 +160,9 @@ class ManifestStore:
             self._entries[clip_id] = stored
             try:
                 await self._async_save_locked()
-            except Exception:
+            except BaseException:
                 self._entries.pop(clip_id, None)
+                await self._async_restore_after_failed_save()
                 raise
         return copy.deepcopy(stored)
 
@@ -157,8 +186,9 @@ class ManifestStore:
             self._entries[clip_id] = updated
             try:
                 await self._async_save_locked()
-            except Exception:
+            except BaseException:
                 self._entries[clip_id] = previous
+                await self._async_restore_after_failed_save()
                 raise
         return copy.deepcopy(updated)
 
@@ -170,8 +200,9 @@ class ManifestStore:
                 return False
             try:
                 await self._async_save_locked()
-            except Exception:
+            except BaseException:
                 self._entries[clip_id] = previous
+                await self._async_restore_after_failed_save()
                 raise
         return True
 
@@ -275,7 +306,7 @@ class ManifestStore:
     ) -> int:
         """Delete expired unattached entries and their files in the executor."""
         async with self.manifest_lock:
-            return await self.hass.async_add_executor_job(
+            return await self._async_run_executor(
                 self.cleanup_expired_sync, retention_days, now_ts
             )
 

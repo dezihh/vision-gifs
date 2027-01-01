@@ -858,3 +858,42 @@ async def test_shutdown_cancels_running_attach(
     assert entry is not None
     assert entry["attached"] is False
     assert entry["keyframe_stem"] is None
+
+
+async def test_shutdown_waits_for_cancelled_cleanup(
+    hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocking_cleanup(retention_days, now_ts):
+        started.set()
+        try:
+            release.wait(timeout=5)
+        finally:
+            finished.set()
+        return 0
+
+    monkeypatch.setattr(pipeline.store, "cleanup_expired_sync", blocking_cleanup)
+
+    task = asyncio.create_task(pipeline.cleanup())
+    try:
+        assert await hass.async_add_executor_job(started.wait, 5)
+        assert task in pipeline._active_tasks
+        shutdown = asyncio.create_task(pipeline.async_shutdown())
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert not shutdown.done()
+        assert pipeline.manifest_lock.locked()
+    finally:
+        release.set()
+
+    await shutdown
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await hass.async_add_executor_job(finished.wait, 5)
+    assert pipeline._active_tasks == set()
+    assert not pipeline.manifest_lock.locked()
