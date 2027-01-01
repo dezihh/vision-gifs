@@ -143,25 +143,26 @@ def _async_register_services(hass: HomeAssistant, pipeline: VisionGIFsPipeline) 
     async def _async_handle_cleanup(call: ServiceCall) -> dict[str, Any]:
         return await pipeline.cleanup()
 
+    # Home Assistant's schema stub expects probatio; voluptuous is accepted.
     hass.services.async_register(
         DOMAIN,
         SERVICE_RECORD,
         _async_handle_record,
-        schema=SERVICE_RECORD_SCHEMA,
+        schema=SERVICE_RECORD_SCHEMA,  # type: ignore[arg-type]
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_ATTACH,
         _async_handle_attach,
-        schema=SERVICE_ATTACH_SCHEMA,
+        schema=SERVICE_ATTACH_SCHEMA,  # type: ignore[arg-type]
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_CLEANUP,
         _async_handle_cleanup,
-        schema=SERVICE_CLEANUP_SCHEMA,
+        schema=SERVICE_CLEANUP_SCHEMA,  # type: ignore[arg-type]
         supports_response=SupportsResponse.OPTIONAL,
     )
 

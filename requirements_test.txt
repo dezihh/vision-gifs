@@ -1,4 +1,9 @@
 # pytest and pytest-cov are pinned transitively by pytest-homeassistant-custom-component.
+diff-cover==12.1.3
 habluetooth==7.3.0
+mypy==2.5.0
+pip-audit==2.10.1
+pylint==4.2.1
 pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.8
+vulture==2.17
