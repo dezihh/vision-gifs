@@ -54,6 +54,11 @@ CI runs lint, typecheck, dead-code/cycle checks, and the dependency audit on
 Python 3.14, while pytest and coverage run on Python 3.14 and 3.15. The
 `vitest` job runs the frontend lint, typecheck, and tests on Node.js 22.
 
+The `main-ci` ruleset requires these status checks on `main`: `hassfest`,
+`HACS validation`, `ruff`, `pytest`, `Dependency Review`, `CodeQL Python`,
+and `vitest`. All of them must be green before a pull request is merged,
+including Renovate automerge.
+
 All applicable gates must pass before a change is proposed. Run the relevant
 tests during development, `make gates-fast` before committing, and the full
 checks before asking for merge.
@@ -85,9 +90,9 @@ pinned and current. The policy is:
   dependency dashboard before a PR is opened.
 - `habluetooth` stays below v10 until compatibility is verified.
 - Security (vulnerability) alerts get the `security` label, may be raised at
-  any time, and automerge after the required checks pass. Renovate bypasses
-  `minimumReleaseAge` for security updates itself, so there is no explicit
-  zero-day override.
+  any time, and automerge after the required checks pass. Security updates use
+  `vulnerabilityAlerts.minimumReleaseAge` (unset by default), so the top-level
+  `minimumReleaseAge` does not delay them.
 
 ## Pull requests
 
