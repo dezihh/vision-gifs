@@ -125,6 +125,29 @@ async def test_attach_without_key_frame_keeps_canonical_name(
     assert entry["keyframe_stem"] is None
 
 
+async def test_attach_without_key_frame_missing_gif_raises_and_keeps_manifest(
+    hass, tmp_path: Path
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(
+        pipeline,
+        tmp_path,
+        "clip-1",
+        finished_at=49_950.0,
+        create_files=False,
+    )
+
+    with pytest.raises(HomeAssistantError, match="Could not attach GIF"):
+        await pipeline.attach("camera.front")
+
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
+    assert not (tmp_path / "gifs" / "clip-1.gif").exists()
+
+
 async def test_attach_no_candidate_returns_false_without_changes(
     hass, tmp_path: Path
 ) -> None:
@@ -280,6 +303,34 @@ async def test_attach_rename_failure_rolls_back_manifest(hass, tmp_path: Path) -
     assert entry["keyframe_stem"] is None
     assert entry["gif_path"] == str(tmp_path / "gifs" / "clip-1.gif")
     assert sorted(p.name for p in (tmp_path / "gifs").iterdir()) == []
+
+
+@pytest.mark.parametrize("key_frame", [None, "doorbell"])
+async def test_attach_wraps_manifest_update_failure(
+    hass,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key_frame: str | None,
+) -> None:
+    clock = FakeWallClock(50_000.0)
+    pipeline = await _make_pipeline(hass, tmp_path, clock)
+    await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
+
+    async def failing_update(clip_id: str, **changes):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.store, "async_update", failing_update)
+
+    with pytest.raises(
+        HomeAssistantError, match="Could not update manifest"
+    ) as excinfo:
+        await pipeline.attach("camera.front", key_frame)
+
+    assert isinstance(excinfo.value.__cause__, OSError)
+    entry = await pipeline.store.async_get("clip-1")
+    assert entry is not None
+    assert entry["attached"] is False
+    assert entry["keyframe_stem"] is None
 
 
 def test_rename_helper_rejects_target_outside_gifs_dir(tmp_path: Path) -> None:

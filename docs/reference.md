@@ -122,7 +122,9 @@ is named `<camera_slug>.<stem>.gif` (`camera_slug` is the entity ID without the
 so different cameras never overwrite each other's key frame GIFs. Repeated calls
 with the same `camera_entity` and `key_frame` are idempotent: an existing target
 file is not moved or overwritten again. Without `key_frame`, the GIF keeps its
-canonical `<clip_id>.gif` name.
+canonical `<clip_id>.gif` name. Missing or invalid GIF sources raise
+`HomeAssistantError` and leave the manifest entry unattached; manifest update
+failures are wrapped the same way.
 
 Example automation actions with a key frame reference:
 
