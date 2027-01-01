@@ -13,6 +13,10 @@ const MEDIA_ROOT = "media-source://media_source/local/";
 const DEFAULT_MEDIA_ROOT = "vision_gifs";
 const RESOLVE_TTL_MS = 9000 * 1000;
 const GIF_MISSING_TTL_MS = 15000;
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+const isSafeSegment = (value) =>
+  SAFE_SEGMENT.test(value) && value !== "." && value !== "..";
 
 class VisionGalleryCard extends HTMLElement {
   constructor() {
@@ -201,8 +205,10 @@ class VisionGalleryCard extends HTMLElement {
       this._events.map(async (event) => {
         const keyFrame = event.key_frame || "";
         const keyFrameIsGif = /\.gif(?:[?#].*)?$/i.test(keyFrame);
-        const base = keyFrame ? keyFrame.split("/").pop().replace(/\.[^.]+$/, "") : "";
-        const cameraSlug = String(event.camera_name || "").replace(/^camera\./, "");
+        const rawBase = keyFrame ? keyFrame.split("/").pop().replace(/\.[^.]+$/, "") : "";
+        const base = isSafeSegment(rawBase) ? rawBase : "";
+        const rawCameraSlug = String(event.camera_name || "").replace(/^camera\./, "");
+        const cameraSlug = isSafeSegment(rawCameraSlug) ? rawCameraSlug : "";
         const missingKey = cameraSlug && base ? cameraSlug + "." + base : "";
         let fallback = null;
         let gifUrl = null;
