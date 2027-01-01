@@ -53,21 +53,35 @@ def _resolve_keyframe_target_sync(gifs_dir: Path, stem: str) -> Path | None:
     return target
 
 
+def _resolve_gif_source_sync(source: Path, gifs_dir: Path) -> Path:
+    """Validate that a source path is a GIF inside the GIF directory."""
+    gifs_root = gifs_dir.resolve()
+    resolved_source = source.resolve()
+    if (
+        not resolved_source.is_relative_to(gifs_root)
+        or resolved_source.suffix.lower() != ".gif"
+    ):
+        raise OSError(f"Source escapes the GIF directory or is not a GIF: {source}")
+    return resolved_source
+
+
+def _ensure_gif_source_exists_sync(source: Path, gifs_dir: Path) -> None:
+    """Ensure a GIF source exists inside the GIF directory."""
+    resolved_source = _resolve_gif_source_sync(source, gifs_dir)
+    if not resolved_source.exists():
+        raise OSError(f"GIF source does not exist: {source}")
+
+
 def _attach_rename_sync(source: Path, target: Path, gifs_dir: Path) -> None:
     """Rename a GIF into its key frame target after path checks."""
     gifs_root = gifs_dir.resolve()
-    resolved_source = source.resolve()
+    resolved_source = _resolve_gif_source_sync(source, gifs_dir)
     resolved_target = target.resolve()
     if (
         not resolved_target.is_relative_to(gifs_root)
         or resolved_target.parent != gifs_root
     ):
         raise OSError(f"Target escapes the GIF directory: {target}")
-    if (
-        not resolved_source.is_relative_to(gifs_root)
-        or resolved_source.suffix.lower() != ".gif"
-    ):
-        raise OSError(f"Source escapes the GIF directory or is not a GIF: {source}")
     if resolved_source == resolved_target:
         return
     if resolved_source.exists():
@@ -264,8 +278,19 @@ class VisionGIFsPipeline:
                     return {"attached": False, "gif_path": None}
 
                 if resolved_keyframe is None:
-                    updated = await self.store.async_update(
-                        candidate["clip_id"], attached=True
+                    source = Path(candidate["gif_path"])
+                    try:
+                        await self.hass.async_add_executor_job(
+                            _ensure_gif_source_exists_sync,
+                            source,
+                            self.store.gifs_dir,
+                        )
+                    except OSError as err:
+                        raise HomeAssistantError(
+                            f"Could not attach GIF for {camera_entity}: {err}"
+                        ) from err
+                    updated = await self._async_update_manifest(
+                        camera_entity, candidate["clip_id"], attached=True
                     )
                     return {"attached": True, "gif_path": updated.get("gif_path")}
 
@@ -279,7 +304,8 @@ class VisionGIFsPipeline:
                     raise HomeAssistantError(
                         f"Could not attach GIF for {camera_entity}: {err}"
                     ) from err
-                updated = await self.store.async_update(
+                updated = await self._async_update_manifest(
+                    camera_entity,
                     candidate["clip_id"],
                     attached=True,
                     keyframe_stem=stem,
@@ -289,6 +315,19 @@ class VisionGIFsPipeline:
         finally:
             if task is not None:
                 self._active_tasks.discard(task)
+
+    async def _async_update_manifest(
+        self,
+        camera_entity: str,
+        clip_id: str,
+        **changes: Any,
+    ) -> dict[str, Any]:
+        try:
+            return await self.store.async_update(clip_id, **changes)
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not update manifest for {camera_entity}: {err}"
+            ) from err
 
     def _select_attach_candidate(
         self,
