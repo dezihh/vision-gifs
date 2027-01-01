@@ -149,7 +149,7 @@ class VisionGIFsPipeline:
         await self.store.async_load()
 
     async def async_shutdown(self) -> None:
-        """Cancel all active record and attach operations and wait for them."""
+        """Cancel all active record, attach, and cleanup tasks and wait for them."""
         tasks = [task for task in self._active_tasks if not task.done()]
         for task in tasks:
             task.cancel()
@@ -300,11 +300,20 @@ class VisionGIFsPipeline:
     async def cleanup(self, now_ts: float | None = None) -> dict[str, Any]:
         """Run retention cleanup using the configured retention period."""
         retention_days = int(self.options[CONF_RETENTION_DAYS])
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
         try:
-            removed = await self.store.cleanup_expired(retention_days, now_ts)
-        except OSError as err:
-            raise HomeAssistantError(f"Could not clean up expired GIFs: {err}") from err
-        return {"removed": removed}
+            try:
+                removed = await self.store.cleanup_expired(retention_days, now_ts)
+            except OSError as err:
+                raise HomeAssistantError(
+                    f"Could not clean up expired GIFs: {err}"
+                ) from err
+            return {"removed": removed}
+        finally:
+            if task is not None:
+                self._active_tasks.discard(task)
 
     def _resolve_duration(self, duration: Any) -> int:
         if duration is None:
