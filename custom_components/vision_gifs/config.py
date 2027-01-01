@@ -9,6 +9,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
 
 from .const import (
     CLIPS_DIRNAME,
@@ -46,7 +47,11 @@ _KEYFRAME_STEM_RE = re.compile(r"^[\w.-]+$")
 _CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 
 
-def _validate_directory(raw: Any, name: str) -> str:
+def _validate_directory(
+    raw: Any,
+    name: str,
+    hass: HomeAssistant | None = None,
+) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(f"{name} must be a non-empty string")
     candidate = raw.strip()
@@ -60,17 +65,27 @@ def _validate_directory(raw: Any, name: str) -> str:
         resolved.is_relative_to(forbidden) for forbidden in _FORBIDDEN_MEDIA_DIRS
     ):
         raise ValueError(f"{name} {resolved} is not allowed")
+    if hass is not None and not hass.config.is_allowed_path(str(resolved)):
+        raise ValueError(f"{name} {resolved} is not an allowed Home Assistant path")
     return str(resolved)
 
 
-def validate_media_dir(raw: Any) -> str:
-    """Validate and normalize a configured media directory."""
-    return _validate_directory(raw, "media_dir")
+def validate_media_dir(raw: Any, hass: HomeAssistant | None = None) -> str:
+    """Validate and normalize a configured media directory.
+
+    When ``hass`` is provided, also check Home Assistant's path allowlist.
+    Call this from the executor when ``hass`` is provided because the allowlist
+    check performs blocking filesystem access.
+    """
+    return _validate_directory(raw, "media_dir", hass)
 
 
-def validate_clips_dir(raw: Any) -> str:
-    """Validate and normalize a configured clips directory."""
-    return _validate_directory(raw, "clips_dir")
+def validate_clips_dir(raw: Any, hass: HomeAssistant | None = None) -> str:
+    """Validate and normalize a configured clips directory.
+
+    When ``hass`` is provided, also check Home Assistant's path allowlist.
+    """
+    return _validate_directory(raw, "clips_dir", hass)
 
 
 def validate_bool(value: Any) -> bool:
@@ -189,12 +204,33 @@ def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     )
 
 
-def get_options(entry: ConfigEntry) -> dict[str, Any]:
-    """Return effective options for a config entry."""
+def get_options(
+    entry: ConfigEntry,
+    hass: HomeAssistant | None = None,
+) -> dict[str, Any]:
+    """Return effective options for a config entry.
+
+    Stored directory options are validated and fall back to the defaults when
+    malformed or outside the allowed paths. Pass ``hass`` from the executor to
+    enforce Home Assistant's path allowlist.
+    """
     options = {**DEFAULT_OPTIONS, **dict(entry.options)}
-    options[CONF_CLIPS_DIR] = resolve_clips_dir(
-        options.get(CONF_MEDIA_DIR, DEFAULT_MEDIA_DIR), options.get(CONF_CLIPS_DIR)
-    )
+    try:
+        media_dir = validate_media_dir(options.get(CONF_MEDIA_DIR), hass)
+    except ValueError:
+        media_dir = DEFAULT_MEDIA_DIR
+    options[CONF_MEDIA_DIR] = media_dir
+
+    raw_clips_dir = options.get(CONF_CLIPS_DIR)
+    if isinstance(raw_clips_dir, str) and raw_clips_dir.strip():
+        try:
+            clips_dir = validate_clips_dir(raw_clips_dir, hass)
+        except ValueError:
+            clips_dir = resolve_clips_dir(media_dir, None)
+    else:
+        clips_dir = resolve_clips_dir(media_dir, None)
+    options[CONF_CLIPS_DIR] = clips_dir
+
     try:
         options[CONF_CAMERAS] = validate_cameras(options.get(CONF_CAMERAS))
     except ValueError:

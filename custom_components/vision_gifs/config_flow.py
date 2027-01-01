@@ -160,7 +160,9 @@ class VisionGIFsOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the integration options."""
-        defaults = get_options(self.config_entry)
+        defaults = await self.hass.async_add_executor_job(
+            get_options, self.config_entry, self.hass
+        )
         errors: dict[str, str] = {}
         normalized_input = (
             _normalize_number_values(user_input) if user_input is not None else {}
@@ -177,7 +179,7 @@ class VisionGIFsOptionsFlow(OptionsFlow):
                 )
                 try:
                     validated_dirs[field] = await self.hass.async_add_executor_job(
-                        validator, raw_value
+                        validator, raw_value, self.hass
                     )
                 except ValueError:
                     errors[field] = f"invalid_{field}"

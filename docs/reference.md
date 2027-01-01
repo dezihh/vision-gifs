@@ -15,7 +15,7 @@ form shows human-readable labels and a short description for every option:
 
 | Option (UI label) | Default | Range / validation |
 |---|---|---|
-| `media_dir` — GIF location (media directory) | `/media/vision_gifs` | Base directory for generated GIFs (`gifs/` subfolder) and `manifest.json`. Absolute path, no `..` segments; `/` and anything under `/etc` or `/config` are rejected. |
+| `media_dir` — GIF location (media directory) | `/media/vision_gifs` | Base directory for generated GIFs (`gifs/` subfolder) and `manifest.json`. Absolute path, no `..` segments, inside an allowed Home Assistant path (`hass.config.is_allowed_path`, for example a configured media directory or `allowlist_external_dirs`); `/` and anything under `/etc` or `/config` are rejected. |
 | `clips_dir` — Original MP4 location (clips directory) | `<media_dir>/clips` | Directory for original recorded MP4 clips. Same path validation as `media_dir`. |
 | `delete_clips_after_conversion` — Delete original MP4 clip immediately after GIF creation | `false` | When enabled, the original MP4 clip is deleted right after the GIF is generated; the GIF stays and the manifest entry keeps `clip_path: null`. When disabled, clips are removed after `retention_days`. |
 | `cameras` — Cameras for record buttons | `[]` | Optional list of unique `camera.*` entity IDs (for example `camera.front`), matched by `^camera\.[a-z0-9_]+$`. Each configured camera gets a record button. |
@@ -33,7 +33,9 @@ update `clips_dir` explicitly if needed.
 
 The default `/media/vision_gifs` assumes that `/media` is the media folder
 (Home Assistant OS or Docker). Custom folders outside your media folders must
-be listed in `allowlist_external_dirs`.
+be listed in `allowlist_external_dirs`; the options form and stored options
+are validated against this allowlist. Invalid stored paths fall back to the
+defaults.
 
 ## Entities
 
