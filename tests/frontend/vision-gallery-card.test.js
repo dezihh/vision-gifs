@@ -221,6 +221,14 @@ describe("media resolution and rendering", () => {
     expect(img.getAttribute("src")).toBe("http://ha/media/frame.jpg");
     expect(ev.querySelector(".badge")).toBeNull();
     expect(card._gifMissing.has("front.abc")).toBe(true);
+
+    ev.click();
+    const download = card.shadowRoot.querySelector('[data-act="download"]');
+    expect(card.shadowRoot.querySelector(".vstage img").getAttribute("src")).toBe(
+      "http://ha/media/frame.jpg"
+    );
+    expect(download.getAttribute("href")).toBe("http://ha/media/frame.jpg");
+    expect(download.getAttribute("download")).toBe("abc.jpg");
   });
 
   it("uses a GIF key frame directly and skips the GIF fallback lookup", async () => {

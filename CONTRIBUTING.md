@@ -33,8 +33,8 @@ make gates-full
 - `make gates-fast`: Ruff lint, Ruff format check, mypy type checks, and the
   Python tests.
 - `make gates-full`: fast checks plus coverage and diff coverage (90% threshold),
-  dead-code scanning, import-cycle/duplicate-code checks, and a pinned
-  dependency audit.
+  dead-code scanning, import-cycle/duplicate-code checks, and a transitive
+  dependency audit (documented ignores in `.github/pip-audit-ignores.txt`).
 
 For frontend changes, use Node.js 22 and run:
 
@@ -44,7 +44,8 @@ npm audit --audit-level=high
 npm test
 ```
 
-CI runs the Python gates on Python 3.14 and 3.15.
+CI runs lint, typecheck, dead-code/cycle checks, and the dependency audit on
+Python 3.14, while pytest and coverage run on Python 3.14 and 3.15.
 
 All applicable gates must pass before a change is proposed. Run the relevant
 tests during development, `make gates-fast` before committing, and the full

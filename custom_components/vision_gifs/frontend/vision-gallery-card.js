@@ -11,12 +11,35 @@
 
 const MEDIA_ROOT = "media-source://media_source/local/";
 const DEFAULT_MEDIA_ROOT = "vision_gifs";
-const RESOLVE_TTL_MS = 9000 * 1000;
+const MEDIA_URL_TTL_SECONDS = 9000;
+const RESOLVE_TTL_MS = MEDIA_URL_TTL_SECONDS * 1000;
+const RESOLVE_CACHE_SKEW_MS = 60000;
 const GIF_MISSING_TTL_MS = 15000;
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+const DEFAULT_CONFIG = {
+  limit: 8,
+  days: 7,
+  header: "AI Analysis",
+  cameras: [],
+  media_root: DEFAULT_MEDIA_ROOT,
+  media_ratio: null,
+};
 
 const isSafeSegment = (value) =>
   SAFE_SEGMENT.test(value) && value !== "." && value !== "..";
+
+const formatEventTime = (start, options) => {
+  const when = new Date(start);
+  if (Number.isNaN(when.getTime())) return "";
+  return options ? when.toLocaleString(undefined, options) : when.toLocaleString();
+};
+
+const cameraDisplayName = (hass, event) => {
+  const entity = hass && hass.states[event.camera_name];
+  return entity
+    ? entity.attributes.friendly_name || event.camera_name
+    : event.camera_name || "";
+};
 
 class VisionGalleryCard extends HTMLElement {
   constructor() {
@@ -47,7 +70,12 @@ class VisionGalleryCard extends HTMLElement {
   }
 
   static getStubConfig() {
-    return { limit: 8, days: 7, header: "AI Analysis", cameras: [] };
+    return {
+      limit: DEFAULT_CONFIG.limit,
+      days: DEFAULT_CONFIG.days,
+      header: DEFAULT_CONFIG.header,
+      cameras: [...DEFAULT_CONFIG.cameras],
+    };
   }
 
   getCardSize() {
@@ -55,17 +83,11 @@ class VisionGalleryCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this.config = Object.assign(
-      {
-        limit: 8,
-        days: 7,
-        header: "AI Analysis",
-        cameras: [],
-        media_root: DEFAULT_MEDIA_ROOT,
-        media_ratio: null,
-      },
-      config || {}
-    );
+    this.config = {
+      ...DEFAULT_CONFIG,
+      cameras: [...DEFAULT_CONFIG.cameras],
+      ...(config || {}),
+    };
     this._resolved.clear();
     this._gifMissing.clear();
     this._build();
@@ -236,7 +258,6 @@ class VisionGalleryCard extends HTMLElement {
           isGif,
           fallback,
           url: gifUrl || fallback,
-          displayUrl: gifUrl || fallback,
         };
       })
     );
@@ -248,14 +269,10 @@ class VisionGalleryCard extends HTMLElement {
 
     this._grid.innerHTML = "";
     for (const item of items) {
-      const when = new Date(item.event.start);
-      const time = isNaN(when) ? "" : when.toLocaleString(undefined, {
+      const time = formatEventTime(item.event.start, {
         day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
       });
-      const cameraEntity = this._hass && this._hass.states[item.event.camera_name];
-      const cameraName = cameraEntity
-        ? cameraEntity.attributes.friendly_name || item.event.camera_name
-        : (item.event.camera_name || "");
+      const cameraName = cameraDisplayName(this._hass, item.event);
       const div = document.createElement("div");
       div.className = "ev";
       div.innerHTML = `
@@ -276,7 +293,7 @@ class VisionGalleryCard extends HTMLElement {
           if (item.missingKey) {
             this._gifMissing.set(item.missingKey, Date.now());
           }
-          item.displayUrl = item.fallback;
+          item.url = item.fallback;
           item.isGif = false;
           img.src = item.fallback;
           const badge = div.querySelector(".badge");
@@ -297,7 +314,7 @@ class VisionGalleryCard extends HTMLElement {
       const result = await this._hass.callWS({
         type: "media_source/resolve_media",
         media_content_id: MEDIA_ROOT + localPath,
-        expires: 9000,
+        expires: MEDIA_URL_TTL_SECONDS,
       });
       url = result && result.url ? result.url : null;
     } catch (err) {
@@ -306,7 +323,7 @@ class VisionGalleryCard extends HTMLElement {
     if (url) {
       this._resolved.set(cacheKey, {
         url,
-        expiresAt: Date.now() + RESOLVE_TTL_MS - 60000,
+        expiresAt: Date.now() + RESOLVE_TTL_MS - RESOLVE_CACHE_SKEW_MS,
       });
     } else {
       this._resolved.delete(cacheKey);
@@ -316,20 +333,16 @@ class VisionGalleryCard extends HTMLElement {
 
   _open(item) {
     this._vtitle.textContent = item.event.title || "Event";
-    const when = new Date(item.event.start);
-    const time = isNaN(when) ? "" : when.toLocaleString();
-    const cameraEntity = this._hass && this._hass.states[item.event.camera_name];
-    const cameraName = cameraEntity
-      ? cameraEntity.attributes.friendly_name || item.event.camera_name
-      : (item.event.camera_name || "");
+    const time = formatEventTime(item.event.start);
+    const cameraName = cameraDisplayName(this._hass, item.event);
     this._vmeta.textContent = [time, cameraName, item.isGif ? "GIF" : null]
       .filter(Boolean)
       .join(" · ");
     this._vsum.textContent = item.event.description || "";
-    this._vimg.src = item.displayUrl || "";
+    this._vimg.src = item.url || "";
     const downloadLink = this.shadowRoot.querySelector('[data-act="download"]');
-    if (item.displayUrl) {
-      downloadLink.href = item.displayUrl;
+    if (item.url) {
+      downloadLink.href = item.url;
       downloadLink.setAttribute(
         "download",
         (item.base || "vision") + (item.isGif ? ".gif" : ".jpg")

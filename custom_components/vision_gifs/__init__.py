@@ -14,9 +14,21 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .config import get_options, validate_int
-from .const import CONF_CLIPS_DIR, CONF_DURATION, CONF_MEDIA_DIR, DOMAIN
+from .const import (
+    CONF_CLIPS_DIR,
+    CONF_DURATION,
+    CONF_MEDIA_DIR,
+    DOMAIN,
+    MAX_DURATION,
+    MIN_DURATION,
+)
 from .frontend import async_register_frontend, unregister_frontend
-from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
+from .pipeline import (
+    ATTR_CAMERA_ENTITY,
+    ATTR_KEY_FRAME,
+    VisionGIFsPipeline,
+    validate_camera_entity,
+)
 from .storage import ManifestError
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,7 +47,9 @@ def _identity(value: Any) -> Any:
 SERVICE_RECORD_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_CAMERA_ENTITY): _identity,
-        vol.Optional(CONF_DURATION): vol.All(validate_int, vol.Range(min=2, max=120)),
+        vol.Optional(CONF_DURATION): vol.All(
+            validate_int, vol.Range(min=MIN_DURATION, max=MAX_DURATION)
+        ),
     }
 )
 
@@ -129,14 +143,16 @@ async def _async_cleanup_entry(
 
 def _async_register_services(hass: HomeAssistant, pipeline: VisionGIFsPipeline) -> None:
     async def _async_handle_record(call: ServiceCall) -> dict[str, Any]:
+        camera_entity = validate_camera_entity(call.data.get(ATTR_CAMERA_ENTITY))
         return await pipeline.record(
-            call.data.get(ATTR_CAMERA_ENTITY),
+            camera_entity,
             call.data.get(CONF_DURATION),
         )
 
     async def _async_handle_attach(call: ServiceCall) -> dict[str, Any]:
+        camera_entity = validate_camera_entity(call.data.get(ATTR_CAMERA_ENTITY))
         return await pipeline.attach(
-            call.data.get(ATTR_CAMERA_ENTITY),
+            camera_entity,
             call.data.get(ATTR_KEY_FRAME),
         )
 

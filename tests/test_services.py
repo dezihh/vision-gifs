@@ -150,6 +150,7 @@ async def test_record_service_uses_explicit_duration(
         {"camera_entity": "sensor.front"},
         {"camera_entity": "camera"},
         {"camera_entity": "camera."},
+        {"camera_entity": "camera.front\n"},
         {"camera_entity": ""},
         {"camera_entity": None},
         {"camera_entity": 5},
