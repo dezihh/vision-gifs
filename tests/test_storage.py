@@ -367,6 +367,25 @@ async def test_load_skips_malformed_entries(hass, tmp_path: Path) -> None:
     assert await store.async_list() == [valid]
 
 
+async def test_load_skips_entry_with_mismatched_clip_id(
+    hass, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    valid = _entry("valid", tmp_path)
+    mismatched = _entry("other-id", tmp_path)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"valid": valid, "stored-key": mismatched}),
+        encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await store.async_load()
+
+    assert await store.async_list() == [valid]
+    assert "Skipping malformed manifest entry stored-key" in caplog.text
+
+
 async def test_load_missing_and_corrupt_manifest(hass, tmp_path: Path) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_load()

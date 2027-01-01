@@ -87,7 +87,7 @@ class ManifestStore:
         for clip_id, entry in data.items():
             if not isinstance(clip_id, str) or not isinstance(entry, dict):
                 raise ManifestError("Manifest entries must be objects keyed by clip id")
-            if not _is_valid_stored_entry(entry):
+            if not _is_valid_stored_entry(entry) or entry.get("clip_id") != clip_id:
                 _LOGGER.warning("Skipping malformed manifest entry %s", clip_id)
                 continue
             entries[clip_id] = entry

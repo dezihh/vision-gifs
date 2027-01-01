@@ -164,6 +164,9 @@ Files are stored as follows:
   `<camera_slug>.<stem>.gif` after an attach with `key_frame`)
 - `<media_dir>/manifest.json` – atomic JSON manifest of all clips
 
+Malformed manifest entries, including entries missing required fields or whose
+`clip_id` does not match their JSON key, are skipped with a warning on load.
+
 With `delete_clips_after_conversion` enabled, the MP4 clip is removed after a
 successful GIF conversion; the manifest keeps the entry with `clip_path: null`.
 
