@@ -13,7 +13,6 @@
   "vulnerabilityAlerts": {
     "labels": ["security"],
     "schedule": ["at any time"],
-    "minimumReleaseAge": "0 days",
     "automerge": true
   },
   "packageRules": [
@@ -25,6 +24,11 @@
       "automerge": true,
       "automergeType": "pr",
       "prPriority": 10
+    },
+    {
+      "description": "Hold habluetooth below v10 until compatibility is verified",
+      "matchPackageNames": ["habluetooth"],
+      "allowedVersions": "<10"
     },
     {
       "description": "Group major updates and require dashboard approval",

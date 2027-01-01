@@ -1,13 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import "../../custom_components/vision_gifs/frontend/vision-gallery-card.js";
+import { VisionGalleryCard } from "../../custom_components/vision_gifs/frontend/vision-gallery-card.js";
 
+/**
+ * @param {ParentNode} root
+ * @param {string} selector
+ * @returns {HTMLElement}
+ */
+function el(root, selector) {
+  const element = root.querySelector(selector);
+  if (!(element instanceof HTMLElement)) {
+    throw new Error(`Missing element: ${selector}`);
+  }
+  return element;
+}
+
+/**
+ * @param {Partial<import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").GalleryConfig>} [config]
+ * @returns {VisionGalleryCard}
+ */
 function makeCard(config = {}) {
-  const card = document.createElement("vision-gallery-card");
+  const card = /** @type {VisionGalleryCard} */ (
+    document.createElement("vision-gallery-card")
+  );
   card.setConfig(config);
   return card;
 }
 
+/**
+ * @param {VisionGalleryCard} card
+ * @param {Partial<import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").HomeAssistant>} [overrides]
+ */
 function setHass(card, overrides = {}) {
   card._hass = {
     callApi: vi.fn().mockResolvedValue({ events: [] }),
@@ -15,9 +38,12 @@ function setHass(card, overrides = {}) {
     states: {},
     ...overrides,
   };
-  return card._hass;
 }
 
+/**
+ * @param {Partial<import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").GalleryEvent>} [overrides]
+ * @returns {import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").GalleryEvent}
+ */
 function makeEvent(overrides = {}) {
   return {
     start: "2027-01-01T10:00:00Z",
@@ -37,7 +63,7 @@ afterEach(() => {
 describe("config and layout", () => {
   it("provides stub config and card size", () => {
     const card = makeCard();
-    expect(card.constructor.getStubConfig()).toEqual({
+    expect(VisionGalleryCard.getStubConfig()).toEqual({
       limit: 8,
       days: 7,
       header: "AI Analysis",
@@ -60,13 +86,13 @@ describe("config and layout", () => {
     [100, "90%"],
   ])("maps media_ratio %j to --media-col %s", (media_ratio, expected) => {
     const card = makeCard(media_ratio === undefined ? {} : { media_ratio });
-    const grid = card.shadowRoot.querySelector(".grid");
+    const grid = el(card.shadowRoot, ".grid");
     expect(grid.style.getPropertyValue("--media-col")).toBe(expected);
   });
 
   it("renders the configured header and hides an empty header", () => {
     const card = makeCard({ header: "My events" });
-    const header = card.shadowRoot.querySelector(".hdr");
+    const header = el(card.shadowRoot, ".hdr");
     expect(header.textContent).toBe("My events");
     expect(header.style.display).toBe("");
 
@@ -82,20 +108,19 @@ describe("timeline fetching", () => {
       days: 3,
       cameras: ["camera.front", "camera.back"],
     });
-    const hass = setHass(card, {
-      callApi: vi.fn().mockResolvedValue({
-        events: [
-          makeEvent({ title: "Motion at front" }),
-          makeEvent({ title: "No activity observed" }),
-          makeEvent({ title: "Keine Aktivität beobachtet" }),
-        ],
-      }),
+    const callApi = vi.fn().mockResolvedValue({
+      events: [
+        makeEvent({ title: "Motion at front" }),
+        makeEvent({ title: "No activity observed" }),
+        makeEvent({ title: "Keine Aktivität beobachtet" }),
+      ],
     });
+    setHass(card, { callApi });
 
     await card._fetch();
 
-    expect(hass.callApi).toHaveBeenCalledTimes(1);
-    const [method, path] = hass.callApi.mock.calls[0];
+    expect(callApi).toHaveBeenCalledTimes(1);
+    const [method, path] = callApi.mock.calls[0];
     expect(method).toBe("GET");
     const url = new URL(path, "http://homeassistant.local");
     expect(url.pathname).toBe("/llmvision/timeline/events");
@@ -109,12 +134,11 @@ describe("timeline fetching", () => {
   it("omits empty optional filters and resets busy after errors", async () => {
     const card = makeCard({ limit: 2, days: 0, cameras: [] });
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const hass = setHass(card, {
-      callApi: vi
-        .fn()
-        .mockRejectedValueOnce(new Error("network"))
-        .mockResolvedValueOnce({ events: [] }),
-    });
+    const callApi = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ events: [] });
+    setHass(card, { callApi });
 
     await card._fetch();
     expect(consoleError).toHaveBeenCalled();
@@ -122,10 +146,10 @@ describe("timeline fetching", () => {
     expect(card._events).toEqual([]);
 
     await card._fetch();
-    expect(card.shadowRoot.querySelector(".empty").textContent).toBe(
+    expect(el(card.shadowRoot, ".empty").textContent).toBe(
       "No events found."
     );
-    const url = new URL(hass.callApi.mock.calls[1][1], "http://homeassistant.local");
+    const url = new URL(callApi.mock.calls[1][1], "http://homeassistant.local");
     expect(url.searchParams.get("limit")).toBe("2");
     expect(url.searchParams.get("days")).toBeNull();
     expect(url.searchParams.get("cameras")).toBeNull();
@@ -137,9 +161,8 @@ describe("media resolution and rendering", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
     const card = makeCard();
-    const hass = setHass(card, {
-      callWS: vi.fn().mockResolvedValue({ url: "http://ha/media/a.gif" }),
-    });
+    const callWS = vi.fn().mockResolvedValue({ url: "http://ha/media/a.gif" });
+    setHass(card, { callWS });
 
     expect(await card._resolve("vision_gifs/gifs/a.gif")).toBe(
       "http://ha/media/a.gif"
@@ -147,19 +170,19 @@ describe("media resolution and rendering", () => {
     expect(await card._resolve("vision_gifs/gifs/a.gif")).toBe(
       "http://ha/media/a.gif"
     );
-    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    expect(callWS).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(8939 * 1000);
     expect(await card._resolve("vision_gifs/gifs/a.gif")).toBe(
       "http://ha/media/a.gif"
     );
-    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    expect(callWS).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(2 * 1000);
     expect(await card._resolve("vision_gifs/gifs/a.gif")).toBe(
       "http://ha/media/a.gif"
     );
-    expect(hass.callWS).toHaveBeenCalledTimes(2);
+    expect(callWS).toHaveBeenCalledTimes(2);
   });
 
   it("does not cache failed media resolutions", async () => {
@@ -202,7 +225,7 @@ describe("media resolution and rendering", () => {
 
     await card._render();
 
-    const ev = card.shadowRoot.querySelector(".ev");
+    const ev = el(card.shadowRoot, ".ev");
     expect(ev).not.toBeNull();
     expect(ev.querySelector(".title").textContent).toBe("Motion");
     expect(ev.querySelector(".desc").textContent).toBe("Person at door");
@@ -223,8 +246,8 @@ describe("media resolution and rendering", () => {
     expect(card._gifMissing.has("front.abc")).toBe(true);
 
     ev.click();
-    const download = card.shadowRoot.querySelector('[data-act="download"]');
-    expect(card.shadowRoot.querySelector(".vstage img").getAttribute("src")).toBe(
+    const download = el(card.shadowRoot, '[data-act="download"]');
+    expect(el(card.shadowRoot, ".vstage img").getAttribute("src")).toBe(
       "http://ha/media/frame.jpg"
     );
     expect(download.getAttribute("href")).toBe("http://ha/media/frame.jpg");
@@ -247,15 +270,16 @@ describe("media resolution and rendering", () => {
 
     expect(callWS).toHaveBeenCalledTimes(1);
     expect(
-      card.shadowRoot.querySelector(".media img").getAttribute("src")
+      el(card.shadowRoot, ".media img").getAttribute("src")
     ).toBe("http://ha/media/direct.gif");
-    expect(card.shadowRoot.querySelector(".badge").textContent).toBe("GIF");
+    expect(el(card.shadowRoot, ".badge").textContent).toBe("GIF");
   });
 
   it("retries a missing GIF only after the negative-cache TTL", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
     const card = makeCard();
+    /** @type {string[]} */
     const calls = [];
     setHass(card, {
       callWS: vi.fn(async ({ media_content_id }) => {
@@ -312,7 +336,7 @@ describe("media resolution and rendering", () => {
 
     await card._render();
 
-    const grid = card.shadowRoot.querySelector(".grid");
+    const grid = el(card.shadowRoot, ".grid");
     expect(grid.querySelector("script")).toBeNull();
     expect(grid.querySelector("img")).toBeNull();
     expect(grid.querySelector(".title").textContent).toBe(title);
@@ -340,29 +364,29 @@ describe("viewer", () => {
     ];
     await card._render();
 
-    card.shadowRoot.querySelector(".ev").click();
+    el(card.shadowRoot, ".ev").click();
 
-    const viewer = card.shadowRoot.querySelector(".viewer");
-    const vimg = card.shadowRoot.querySelector(".vstage img");
-    const download = card.shadowRoot.querySelector('[data-act="download"]');
+    const viewer = el(card.shadowRoot, ".viewer");
+    const vimg = el(card.shadowRoot, ".vstage img");
+    const download = el(card.shadowRoot, '[data-act="download"]');
     expect(viewer.hidden).toBe(false);
-    expect(card.shadowRoot.querySelector(".vtitle").textContent).toBe("Motion");
-    expect(card.shadowRoot.querySelector(".vsum").textContent).toBe(
+    expect(el(card.shadowRoot, ".vtitle").textContent).toBe("Motion");
+    expect(el(card.shadowRoot, ".vsum").textContent).toBe(
       "Person at door"
     );
     expect(vimg.getAttribute("src")).toBe("http://ha/media/abc.gif");
     expect(download.getAttribute("href")).toBe("http://ha/media/abc.gif");
     expect(download.getAttribute("download")).toBe("front.abc.gif");
 
-    card.shadowRoot.querySelector('[data-act="in"]').click();
+    el(card.shadowRoot, '[data-act="in"]').click();
     expect(card._zoom).toBe(1.5);
     expect(vimg.style.transform).toContain("scale(1.5)");
 
-    card.shadowRoot.querySelector('[data-act="reset"]').click();
+    el(card.shadowRoot, '[data-act="reset"]').click();
     expect(card._zoom).toBe(1);
     expect(vimg.style.transform).toContain("scale(1)");
 
-    card.shadowRoot.querySelector('[data-act="close"]').click();
+    el(card.shadowRoot, '[data-act="close"]').click();
     expect(viewer.hidden).toBe(true);
     expect(window.history.back).toHaveBeenCalled();
   });
@@ -373,10 +397,10 @@ describe("viewer", () => {
     card._events = [makeEvent({ key_frame: "" })];
     await card._render();
 
-    card.shadowRoot.querySelector(".ev").click();
-    expect(card.shadowRoot.querySelector(".viewer").hidden).toBe(false);
+    el(card.shadowRoot, ".ev").click();
+    expect(el(card.shadowRoot, ".viewer").hidden).toBe(false);
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(card.shadowRoot.querySelector(".viewer").hidden).toBe(true);
+    expect(el(card.shadowRoot, ".viewer").hidden).toBe(true);
   });
 });

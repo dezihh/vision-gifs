@@ -3,10 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "lint": "eslint custom_components/vision_gifs/frontend tests/frontend",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
     "jsdom": "31.3.0",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }

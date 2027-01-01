@@ -41,11 +41,18 @@ For frontend changes, use Node.js 22 and run:
 ```bash
 npm ci
 npm audit --audit-level=high
+npm run lint
+npm run typecheck
 npm test
 ```
 
+- `npm run lint`: ESLint (flat config) on the frontend card and its tests.
+- `npm run typecheck`: TypeScript `checkJs` type check for the same files.
+- `npm test`: Vitest frontend tests in jsdom.
+
 CI runs lint, typecheck, dead-code/cycle checks, and the dependency audit on
-Python 3.14, while pytest and coverage run on Python 3.14 and 3.15.
+Python 3.14, while pytest and coverage run on Python 3.14 and 3.15. The
+`vitest` job runs the frontend lint, typecheck, and tests on Node.js 22.
 
 All applicable gates must pass before a change is proposed. Run the relevant
 tests during development, `make gates-fast` before committing, and the full
@@ -65,6 +72,22 @@ checks before asking for merge.
 - Do not include secrets, local paths, or instance data.
 - Keep documentation and translations in sync when behavior or configuration
   changes.
+
+## Dependency updates
+
+Renovate keeps dependencies in `requirements_test.txt` and `package.json`
+pinned and current. The policy is:
+
+- Weekly run (Monday before 6am Europe/Berlin), at most one open PR at a time.
+- Non-major updates are grouped in one PR and automerged only after all
+  required checks of the `main-ci` ruleset pass.
+- Major updates are grouped, never automerged, and need approval in the
+  dependency dashboard before a PR is opened.
+- `habluetooth` stays below v10 until compatibility is verified.
+- Security (vulnerability) alerts get the `security` label, may be raised at
+  any time, and automerge after the required checks pass. Renovate bypasses
+  `minimumReleaseAge` for security updates itself, so there is no explicit
+  zero-day override.
 
 ## Pull requests
 

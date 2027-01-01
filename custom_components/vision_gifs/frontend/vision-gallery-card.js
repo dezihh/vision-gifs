@@ -9,6 +9,55 @@
  * Fullscreen viewer with wheel/pinch zoom, drag pan and double-click reset.
  */
 
+/**
+ * @typedef {object} GalleryEvent
+ * @property {string} [start]
+ * @property {string} [camera_name]
+ * @property {string} [key_frame]
+ * @property {string} [title]
+ * @property {string} [description]
+ */
+
+/**
+ * @typedef {object} GalleryItem
+ * @property {GalleryEvent} event
+ * @property {string} base
+ * @property {string} missingKey
+ * @property {boolean} isGif
+ * @property {string | null} fallback
+ * @property {string | null} url
+ */
+
+/**
+ * @typedef {object} GalleryConfig
+ * @property {number} limit
+ * @property {number} days
+ * @property {string} header
+ * @property {string[]} cameras
+ * @property {string} media_root
+ * @property {number | string | null} media_ratio
+ */
+
+/**
+ * @typedef {object} HassEntity
+ * @property {{ friendly_name?: string }} attributes
+ */
+
+/**
+ * @typedef {object} HomeAssistant
+ * @property {(method: string, path: string) => Promise<{ events?: GalleryEvent[] } | null>} callApi
+ * @property {(message: { type: string, media_content_id: string, expires: number }) => Promise<{ url?: string } | null>} callWS
+ * @property {Record<string, HassEntity>} states
+ */
+
+/**
+ * @typedef {object} CustomCardEntry
+ * @property {string} type
+ * @property {string} name
+ * @property {string} description
+ * @property {boolean} preview
+ */
+
 const MEDIA_ROOT = "media-source://media_source/local/";
 const DEFAULT_MEDIA_ROOT = "vision_gifs";
 const MEDIA_URL_TTL_SECONDS = 9000;
@@ -16,6 +65,7 @@ const RESOLVE_TTL_MS = MEDIA_URL_TTL_SECONDS * 1000;
 const RESOLVE_CACHE_SKEW_MS = 60000;
 const GIF_MISSING_TTL_MS = 15000;
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+/** @type {GalleryConfig} */
 const DEFAULT_CONFIG = {
   limit: 8,
   days: 7,
@@ -25,19 +75,33 @@ const DEFAULT_CONFIG = {
   media_ratio: null,
 };
 
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
 const isSafeSegment = (value) =>
   SAFE_SEGMENT.test(value) && value !== "." && value !== "..";
 
+/**
+ * @param {string} [start]
+ * @param {Intl.DateTimeFormatOptions} [options]
+ * @returns {string}
+ */
 const formatEventTime = (start, options) => {
-  const when = new Date(start);
+  const when = new Date(start || "");
   if (Number.isNaN(when.getTime())) return "";
   return options ? when.toLocaleString(undefined, options) : when.toLocaleString();
 };
 
+/**
+ * @param {HomeAssistant | undefined} hass
+ * @param {GalleryEvent} event
+ * @returns {string}
+ */
 const cameraDisplayName = (hass, event) => {
-  const entity = hass && hass.states[event.camera_name];
+  const entity = hass && event.camera_name ? hass.states[event.camera_name] : undefined;
   return entity
-    ? entity.attributes.friendly_name || event.camera_name
+    ? entity.attributes.friendly_name || event.camera_name || ""
     : event.camera_name || "";
 };
 
@@ -45,21 +109,33 @@ class VisionGalleryCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    /** @type {HomeAssistant | undefined} */
+    this._hass = undefined;
+    /** @type {GalleryEvent[]} */
     this._events = [];
+    /** @type {Map<string, { url: string, expiresAt: number }>} */
     this._resolved = new Map();
+    /** @type {Map<string, number>} */
     this._gifMissing = new Map();
     this._busy = false;
+    /** @type {ReturnType<typeof setInterval> | null} */
     this._timer = null;
     this._zoom = 1;
     this._tx = 0;
     this._ty = 0;
+    /** @type {Map<number, { x: number, y: number }>} */
     this._pointers = new Map();
+    /** @type {{ dist: number, zoom: number } | null} */
     this._pinchStart = null;
+    /** @type {{ x: number, y: number, tx: number, ty: number } | null} */
     this._panStart = null;
+    /** @type {EventTarget | null} */
     this._downTarget = null;
+    /** @type {{ x: number, y: number } | null} */
     this._downAt = null;
     this._pinched = false;
     this._historyPushed = false;
+    /** @param {KeyboardEvent} ev */
     this._onKeyDown = (ev) => {
       if (ev.key === "Escape") this._close();
     };
@@ -82,6 +158,7 @@ class VisionGalleryCard extends HTMLElement {
     return 4;
   }
 
+  /** @param {Partial<GalleryConfig>} [config] */
   setConfig(config) {
     this.config = {
       ...DEFAULT_CONFIG,
@@ -108,6 +185,7 @@ class VisionGalleryCard extends HTMLElement {
     this._close();
   }
 
+  /** @param {HomeAssistant} hass */
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
@@ -163,14 +241,14 @@ class VisionGalleryCard extends HTMLElement {
           <div class="vsum"></div>
         </div>`;
 
-      this._header = this.shadowRoot.querySelector(".hdr");
-      this._grid = this.shadowRoot.querySelector(".grid");
-      this._viewer = this.shadowRoot.querySelector(".viewer");
-      this._vtitle = this.shadowRoot.querySelector(".vtitle");
-      this._vmeta = this.shadowRoot.querySelector(".vmeta");
-      this._vimg = this.shadowRoot.querySelector(".vstage img");
-      this._vsum = this.shadowRoot.querySelector(".vsum");
-      this._stage = this.shadowRoot.querySelector(".vstage");
+      this._header = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".hdr"));
+      this._grid = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".grid"));
+      this._viewer = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".viewer"));
+      this._vtitle = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".vtitle"));
+      this._vmeta = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".vmeta"));
+      this._vimg = /** @type {HTMLImageElement} */ (this.shadowRoot.querySelector(".vstage img"));
+      this._vsum = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".vsum"));
+      this._stage = /** @type {HTMLElement} */ (this.shadowRoot.querySelector(".vstage"));
       this._root = true;
       this._bindViewer();
     }
@@ -227,12 +305,14 @@ class VisionGalleryCard extends HTMLElement {
       this._events.map(async (event) => {
         const keyFrame = event.key_frame || "";
         const keyFrameIsGif = /\.gif(?:[?#].*)?$/i.test(keyFrame);
-        const rawBase = keyFrame ? keyFrame.split("/").pop().replace(/\.[^.]+$/, "") : "";
+        const rawBase = keyFrame ? (keyFrame.split("/").pop() || "").replace(/\.[^.]+$/, "") : "";
         const base = isSafeSegment(rawBase) ? rawBase : "";
         const rawCameraSlug = String(event.camera_name || "").replace(/^camera\./, "");
         const cameraSlug = isSafeSegment(rawCameraSlug) ? rawCameraSlug : "";
         const missingKey = cameraSlug && base ? cameraSlug + "." + base : "";
+        /** @type {string | null} */
         let fallback = null;
+        /** @type {string | null} */
         let gifUrl = null;
         if (keyFrame) {
           fallback = await this._resolve(keyFrame.replace(/^\/media\//, ""));
@@ -262,10 +342,16 @@ class VisionGalleryCard extends HTMLElement {
       })
     );
 
+    /** @type {Record<string, string>} */
+    const escapes = {
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    };
+    /**
+     * @param {string} [s]
+     * @returns {string}
+     */
     const esc = (s) =>
-      String(s || "").replace(/[&<>"']/g, (c) => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-      }[c]));
+      String(s || "").replace(/[&<>"']/g, (c) => escapes[c]);
 
     this._grid.innerHTML = "";
     for (const item of items) {
@@ -285,7 +371,7 @@ class VisionGalleryCard extends HTMLElement {
           <div class="meta">${esc([time, cameraName].filter(Boolean).join(" · "))}</div>
           <div class="desc">${esc(item.event.description || "No LLM description available.")}</div>
         </div>`;
-      const img = div.querySelector("img");
+      const img = /** @type {HTMLImageElement | null} */ (div.querySelector("img"));
       if (img && item.isGif && item.fallback) {
         img.addEventListener("error", () => {
           if (img.dataset.fallback) return;
@@ -305,10 +391,15 @@ class VisionGalleryCard extends HTMLElement {
     }
   }
 
+  /**
+   * @param {string} localPath
+   * @returns {Promise<string | null>}
+   */
   async _resolve(localPath) {
     const cacheKey = localPath;
     const cached = this._resolved.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.url;
+    /** @type {string | null} */
     let url = null;
     try {
       const result = await this._hass.callWS({
@@ -317,8 +408,8 @@ class VisionGalleryCard extends HTMLElement {
         expires: MEDIA_URL_TTL_SECONDS,
       });
       url = result && result.url ? result.url : null;
-    } catch (err) {
-      url = null;
+    } catch {
+      // Media resolution failures fall back to the JPG key frame.
     }
     if (url) {
       this._resolved.set(cacheKey, {
@@ -331,6 +422,7 @@ class VisionGalleryCard extends HTMLElement {
     return url;
   }
 
+  /** @param {GalleryItem} item */
   _open(item) {
     this._vtitle.textContent = item.event.title || "Event";
     const time = formatEventTime(item.event.start);
@@ -340,7 +432,9 @@ class VisionGalleryCard extends HTMLElement {
       .join(" · ");
     this._vsum.textContent = item.event.description || "";
     this._vimg.src = item.url || "";
-    const downloadLink = this.shadowRoot.querySelector('[data-act="download"]');
+    const downloadLink = /** @type {HTMLAnchorElement} */ (
+      this.shadowRoot.querySelector('[data-act="download"]')
+    );
     if (item.url) {
       downloadLink.href = item.url;
       downloadLink.setAttribute(
@@ -404,6 +498,11 @@ class VisionGalleryCard extends HTMLElement {
       `translate(${this._tx}px, ${this._ty}px) scale(${this._zoom})`;
   }
 
+  /**
+   * @param {number} [cx]
+   * @param {number} [cy]
+   * @returns {{ x: number, y: number }}
+   */
   _anchor(cx, cy) {
     // Offset of the anchor from the stage center in CSS pixels.
     if (cx == null || cy == null) return { x: 0, y: 0 };
@@ -414,6 +513,11 @@ class VisionGalleryCard extends HTMLElement {
     };
   }
 
+  /**
+   * @param {number} next
+   * @param {number} [cx]
+   * @param {number} [cy]
+   */
   _zoomTo(next, cx, cy) {
     next = Math.min(8, Math.max(1, next));
     if (next === this._zoom) return;
@@ -429,34 +533,48 @@ class VisionGalleryCard extends HTMLElement {
     this._apply();
   }
 
+  /**
+   * @param {number} factor
+   * @param {number} [cx]
+   * @param {number} [cy]
+   */
   _zoomBy(factor, cx, cy) {
     this._zoomTo(this._zoom * factor, cx, cy);
   }
 
   _bindViewer() {
-    this.shadowRoot.querySelector(".vbtns").addEventListener("click", (ev) => {
-      const act = ev.target.closest("[data-act]")?.dataset.act;
+    const buttons = /** @type {HTMLElement} */ (
+      this.shadowRoot.querySelector(".vbtns")
+    );
+    /** @param {MouseEvent} ev */
+    const onButtonClick = (ev) => {
+      const target = /** @type {HTMLElement} */ (ev.target);
+      const act = /** @type {HTMLElement | null} */ (
+        target.closest("[data-act]")
+      )?.dataset.act;
       if (act === "in") this._zoomBy(1.5);
       else if (act === "out") this._zoomBy(1 / 1.5);
       else if (act === "reset") this._reset();
       else if (act === "close") this._close();
-    });
+    };
+    buttons.addEventListener("click", onButtonClick);
 
-    this._viewer.addEventListener("dblclick", (ev) => {
+    /** @param {MouseEvent} ev */
+    const onDoubleClick = (ev) => {
       ev.preventDefault();
       this._reset();
-    });
+    };
+    this._viewer.addEventListener("dblclick", onDoubleClick);
 
-    this._stage.addEventListener(
-      "wheel",
-      (ev) => {
-        ev.preventDefault();
-        this._zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX, ev.clientY);
-      },
-      { passive: false }
-    );
+    /** @param {WheelEvent} ev */
+    const onWheel = (ev) => {
+      ev.preventDefault();
+      this._zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX, ev.clientY);
+    };
+    this._stage.addEventListener("wheel", onWheel, { passive: false });
 
-    this._stage.addEventListener("pointerdown", (ev) => {
+    /** @param {PointerEvent} ev */
+    const onPointerDown = (ev) => {
       this._stage.setPointerCapture(ev.pointerId);
       this._downTarget = ev.target;
       this._downAt = { x: ev.clientX, y: ev.clientY };
@@ -472,9 +590,11 @@ class VisionGalleryCard extends HTMLElement {
       } else if (this._pointers.size === 1) {
         this._panStart = { x: ev.clientX, y: ev.clientY, tx: this._tx, ty: this._ty };
       }
-    });
+    };
+    this._stage.addEventListener("pointerdown", onPointerDown);
 
-    this._stage.addEventListener("pointermove", (ev) => {
+    /** @param {PointerEvent} ev */
+    const onPointerMove = (ev) => {
       if (!this._pointers.has(ev.pointerId)) return;
       this._pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
@@ -493,8 +613,10 @@ class VisionGalleryCard extends HTMLElement {
         this._ty = this._panStart.ty + (ev.clientY - this._panStart.y);
         this._apply();
       }
-    });
+    };
+    this._stage.addEventListener("pointermove", onPointerMove);
 
+    /** @param {PointerEvent} ev */
     const release = (ev) => {
       this._pointers.delete(ev.pointerId);
       if (this._pointers.size < 2) this._pinchStart = null;
@@ -508,7 +630,8 @@ class VisionGalleryCard extends HTMLElement {
     this._stage.addEventListener("pointercancel", release);
     this._stage.addEventListener("pointerleave", release);
 
-    this._stage.addEventListener("pointerup", (ev) => {
+    /** @param {PointerEvent} ev */
+    const onPointerUp = (ev) => {
       const down = this._downAt;
       const onBackdrop = this._downTarget === this._stage;
       const wasPinched = this._pinched;
@@ -525,7 +648,8 @@ class VisionGalleryCard extends HTMLElement {
         return;
       }
       if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 8) this._close();
-    });
+    };
+    this._stage.addEventListener("pointerup", onPointerUp);
     this._stage.addEventListener("pointercancel", () => {
       this._downAt = null;
       this._downTarget = null;
@@ -533,9 +657,13 @@ class VisionGalleryCard extends HTMLElement {
   }
 }
 
+export { VisionGalleryCard };
+
 customElements.define("vision-gallery-card", VisionGalleryCard);
-window.customCards = window.customCards || [];
-window.customCards.push({
+/** @type {Window & { customCards?: CustomCardEntry[] }} */
+const customCardsWindow = window;
+customCardsWindow.customCards = customCardsWindow.customCards || [];
+customCardsWindow.customCards.push({
   type: "vision-gallery-card",
   name: "Vision Gallery Card",
   description: "Bundled LLM Vision gallery with GIF support and zoom",
