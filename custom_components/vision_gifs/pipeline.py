@@ -8,7 +8,8 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,16 @@ def _unlink_file_sync(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
+class _CameraLock:
+    """Per-camera lock with the number of active and waiting holders."""
+
+    __slots__ = ("lock", "users")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
 class VisionGIFsPipeline:
     """Coordinate recordings, GIF conversion and manifest updates."""
 
@@ -140,7 +151,7 @@ class VisionGIFsPipeline:
         self._sleep = sleep or asyncio.sleep
         self._ffmpeg_timeout = ffmpeg_timeout
         self._uuid_factory = uuid_factory or (lambda: str(uuid.uuid4()))
-        self._camera_locks: dict[str, asyncio.Lock] = {}
+        self._camera_locks: dict[str, _CameraLock] = {}
         self._active_tasks: set[asyncio.Task[Any]] = set()
 
     async def async_setup(self) -> None:
@@ -175,12 +186,20 @@ class VisionGIFsPipeline:
             if task is not None:
                 self._active_tasks.discard(task)
 
-    def _camera_lock(self, camera_entity: str) -> asyncio.Lock:
-        lock = self._camera_locks.get(camera_entity)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._camera_locks[camera_entity] = lock
-        return lock
+    @asynccontextmanager
+    async def _camera_lock(self, camera_entity: str) -> AsyncIterator[None]:
+        entry = self._camera_locks.get(camera_entity)
+        if entry is None:
+            entry = _CameraLock()
+            self._camera_locks[camera_entity] = entry
+        entry.users += 1
+        try:
+            async with entry.lock:
+                yield
+        finally:
+            entry.users -= 1
+            if entry.users == 0 and self._camera_locks.get(camera_entity) is entry:
+                del self._camera_locks[camera_entity]
 
     def _validate_camera_entity(self, camera_entity: Any) -> None:
         if not isinstance(camera_entity, str) or not _CAMERA_ENTITY_RE.match(

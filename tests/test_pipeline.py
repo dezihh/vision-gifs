@@ -168,6 +168,7 @@ async def test_record_happy_path(hass, tmp_path: Path, monkeypatch) -> None:
     assert "shell" not in kwargs
     assert clock.now == 2.0
     assert clock.delays == [0.5, 0.5, 0.5, 0.5]
+    assert pipeline._camera_locks == {}
 
 
 async def test_record_timeout_while_polling_stability(
@@ -311,6 +312,7 @@ async def test_record_camera_service_error_cleans_up(
     assert list((tmp_path / "clips").iterdir()) == []
     assert list((tmp_path / "gifs").iterdir()) == []
     assert await pipeline.store.async_list() == []
+    assert pipeline._camera_locks == {}
 
 
 async def test_record_unexpected_camera_error_is_wrapped_and_cleans_up(
@@ -455,6 +457,7 @@ async def test_record_serializes_parallel_calls_for_same_camera(
     ]
     assert (tmp_path / "gifs" / "clip-1.gif").exists()
     assert (tmp_path / "gifs" / "clip-2.gif").exists()
+    assert pipeline._camera_locks == {}
 
 
 async def test_record_uses_injected_wall_clock_for_timestamps(
