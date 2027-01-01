@@ -8,7 +8,6 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vision_gifs.config import (
     DEFAULT_OPTIONS,
@@ -34,6 +33,7 @@ from custom_components.vision_gifs.const import (
     DOMAIN,
     NAME,
 )
+from tests.helpers import make_entry
 
 
 async def test_user_flow_creates_entry_with_integration_name(hass) -> None:
@@ -61,7 +61,7 @@ async def test_user_flow_form_has_no_name_field(hass) -> None:
 
 
 async def test_user_flow_aborts_when_already_configured(hass) -> None:
-    MockConfigEntry(domain=DOMAIN, title=NAME, data={}).add_to_hass(hass)
+    make_entry().add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -72,9 +72,7 @@ async def test_user_flow_aborts_when_already_configured(hass) -> None:
 
 
 async def test_user_flow_aborts_on_duplicate_unique_id(hass) -> None:
-    MockConfigEntry(domain=DOMAIN, title=NAME, data={}, unique_id=DOMAIN).add_to_hass(
-        hass
-    )
+    make_entry(unique_id=DOMAIN).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -85,7 +83,7 @@ async def test_user_flow_aborts_on_duplicate_unique_id(hass) -> None:
 
 
 async def test_options_flow_defaults_and_override(hass) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -116,7 +114,7 @@ async def test_options_flow_defaults_and_override(hass) -> None:
 
 
 async def test_options_form_schema_is_frontend_serializable(hass) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -164,7 +162,7 @@ async def test_options_form_schema_is_frontend_serializable(hass) -> None:
 
 
 async def test_options_flow_accepts_frontend_number_values(hass) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -196,7 +194,7 @@ async def test_options_flow_accepts_frontend_number_values(hass) -> None:
 
 
 async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -232,7 +230,7 @@ async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
     ],
 )
 async def test_options_flow_rejects_path_outside_allowlist(hass, field, error) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -268,7 +266,7 @@ async def test_options_flow_rejects_path_outside_allowlist(hass, field, error) -
     ],
 )
 async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -318,7 +316,7 @@ async def test_options_flow_accepts_boundary_values(hass, field, value) -> None:
     ],
 )
 async def test_options_flow_rejects_invalid_value_per_field(hass, field, value) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -427,7 +425,7 @@ def test_options_schema_defaults_and_validation() -> None:
 
 
 def test_get_options_merges_defaults() -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options={CONF_FPS: 4})
+    entry = make_entry(options={CONF_FPS: 4})
     options = get_options(entry)
     assert options[CONF_FPS] == 4
     assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
@@ -436,10 +434,7 @@ def test_get_options_merges_defaults() -> None:
 
 
 def test_get_options_derives_clips_dir_from_custom_media_dir() -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: "/media/custom"},
     )
     assert get_options(entry)[CONF_CLIPS_DIR] == "/media/custom/clips"
@@ -448,10 +443,7 @@ def test_get_options_derives_clips_dir_from_custom_media_dir() -> None:
 async def test_get_options_validates_stored_paths(hass, tmp_path) -> None:
     allowed_media = tmp_path / "allowed-media"
     allowed_clips = tmp_path / "allowed-clips"
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    entry = make_entry(
         options={
             CONF_MEDIA_DIR: str(allowed_media),
             CONF_CLIPS_DIR: str(allowed_clips),
@@ -461,10 +453,7 @@ async def test_get_options_validates_stored_paths(hass, tmp_path) -> None:
     assert options[CONF_MEDIA_DIR] == str(allowed_media.resolve())
     assert options[CONF_CLIPS_DIR] == str(allowed_clips.resolve())
 
-    malformed = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    malformed = make_entry(
         options={
             CONF_MEDIA_DIR: "relative/media",
             CONF_CLIPS_DIR: "/media/../etc",
@@ -474,10 +463,7 @@ async def test_get_options_validates_stored_paths(hass, tmp_path) -> None:
     assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
     assert options[CONF_CLIPS_DIR] == "/media/vision_gifs/clips"
 
-    disallowed = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    disallowed = make_entry(
         options={
             CONF_MEDIA_DIR: "/opt/vision-gifs",
             CONF_CLIPS_DIR: "/opt/vision-gifs/clips",
@@ -489,7 +475,7 @@ async def test_get_options_validates_stored_paths(hass, tmp_path) -> None:
 
 
 async def test_options_flow_rejects_invalid_clips_dir(hass) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -511,10 +497,7 @@ async def test_options_flow_rejects_invalid_clips_dir(hass) -> None:
 
 
 async def test_options_flow_cameras_default_empty_and_can_be_cleared(hass) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    entry = make_entry(
         options={CONF_CAMERAS: ["camera.front"]},
     )
     entry.add_to_hass(hass)
@@ -556,7 +539,7 @@ async def test_options_flow_cameras_default_empty_and_can_be_cleared(hass) -> No
     ],
 )
 async def test_options_flow_rejects_invalid_cameras(hass, bad_cameras) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -603,24 +586,18 @@ def test_validate_cameras() -> None:
 
 
 def test_get_options_handles_missing_or_invalid_cameras() -> None:
-    legacy = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options={CONF_FPS: 4})
+    legacy = make_entry(options={CONF_FPS: 4})
     options = get_options(legacy)
     assert options[CONF_FPS] == 4
     assert options[CONF_CAMERAS] == []
 
     for bad in ("camera.front", ["sensor.front"], ["camera.front", "camera.front"], 5):
-        broken = MockConfigEntry(
-            domain=DOMAIN,
-            title=NAME,
-            data={},
+        broken = make_entry(
             options={CONF_CAMERAS: bad},
         )
         assert get_options(broken)[CONF_CAMERAS] == []
 
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    entry = make_entry(
         options={CONF_CAMERAS: ["camera.front"]},
     )
     assert get_options(entry)[CONF_CAMERAS] == ["camera.front"]
@@ -644,7 +621,7 @@ def test_get_options_handles_missing_or_invalid_cameras() -> None:
     ],
 )
 def test_get_options_falls_back_for_invalid_numeric_values(bad_options) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options=bad_options)
+    entry = make_entry(options=bad_options)
     options = get_options(entry)
     for key in bad_options:
         assert options[key] == DEFAULT_OPTIONS[key]
@@ -664,7 +641,7 @@ def test_get_options_falls_back_for_invalid_numeric_values(bad_options) -> None:
     ],
 )
 def test_get_options_keeps_valid_numeric_boundaries(good_options) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options=good_options)
+    entry = make_entry(options=good_options)
     options = get_options(entry)
     for key, value in good_options.items():
         assert options[key] == value
@@ -680,10 +657,7 @@ def test_resolve_clips_dir_falls_back_to_media_dir() -> None:
 async def test_options_flow_keeps_delete_clips_setting_when_field_omitted(
     hass,
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
+    entry = make_entry(
         options={CONF_DELETE_CLIPS_AFTER_CONVERSION: True},
     )
     entry.add_to_hass(hass)
@@ -715,7 +689,7 @@ async def test_options_flow_keeps_delete_clips_setting_when_field_omitted(
 async def test_options_flow_redisplay_defaults_non_string_dirs(
     hass, field, error
 ) -> None:
-    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry = make_entry()
     entry.add_to_hass(hass)
     flow = VisionGIFsOptionsFlow()
     flow.hass = hass

@@ -7,9 +7,8 @@ from unittest.mock import AsyncMock
 
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.vision_gifs.const import CONF_MEDIA_DIR, DOMAIN
+from custom_components.vision_gifs.const import CONF_MEDIA_DIR
 from custom_components.vision_gifs.frontend import (
     CARD_FILE,
     CARD_URL,
@@ -17,6 +16,7 @@ from custom_components.vision_gifs.frontend import (
     async_register_frontend,
     unregister_frontend,
 )
+from tests.helpers import make_entry
 
 
 class _FakeUrls:
@@ -126,10 +126,7 @@ async def test_setup_and_unload_entry_register_and_remove_card_url(
 ) -> None:
     urls = _FakeUrls()
     hass.data[DATA_EXTRA_MODULE_URL] = urls
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)

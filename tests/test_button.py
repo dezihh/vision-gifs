@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vision_gifs.const import (
     CONF_CAMERAS,
@@ -21,63 +19,8 @@ from custom_components.vision_gifs.const import (
     CONF_MEDIA_DIR,
     CONF_RETENTION_DAYS,
     CONF_WIDTH,
-    DOMAIN,
-    NAME,
 )
-
-
-class FakeProcess:
-    """Minimal subprocess double for ffmpeg."""
-
-    def __init__(self) -> None:
-        self.returncode = 0
-        self.stderr = b""
-        self.output_path: str | None = None
-
-    def kill(self) -> None:
-        pass
-
-    def terminate(self) -> None:
-        pass
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        assert self.output_path is not None
-        Path(self.output_path).write_bytes(b"GIF")
-        return b"", self.stderr
-
-
-def _patch_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_exec(*args, **kwargs):
-        proc = FakeProcess()
-        proc.output_path = args[-1]
-        return proc
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-
-
-def _register_camera_record(hass) -> list[dict]:
-    calls: list[dict] = []
-
-    async def handler(call) -> None:
-        calls.append(dict(call.data))
-        Path(call.data["filename"]).write_bytes(b"video")
-
-    hass.services.async_register("camera", "record", handler)
-    return calls
-
-
-async def _setup_entry(hass, tmp_path: Path, options: dict | None = None):
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=NAME,
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path), **(options or {})},
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
-    return entry
+from tests.helpers import patch_ffmpeg_exec, register_camera_record, setup_entry
 
 
 def _button_entries(hass, entry) -> list[er.RegistryEntry]:
@@ -99,7 +42,7 @@ def _loaded_button_ids(hass) -> set[str]:
 
 
 async def test_buttons_created_per_camera_with_stable_ids(hass, tmp_path: Path) -> None:
-    entry = await _setup_entry(
+    entry = await setup_entry(
         hass,
         tmp_path,
         {CONF_CAMERAS: ["camera.front", "camera.back_door"]},
@@ -135,7 +78,7 @@ async def test_buttons_created_per_camera_with_stable_ids(hass, tmp_path: Path) 
 
 
 async def test_no_cameras_creates_no_buttons(hass, tmp_path: Path) -> None:
-    entry = await _setup_entry(hass, tmp_path)
+    entry = await setup_entry(hass, tmp_path)
 
     assert _loaded_button_ids(hass) == set()
     assert hass.states.async_entity_ids("button") == []
@@ -146,13 +89,13 @@ async def test_no_cameras_creates_no_buttons(hass, tmp_path: Path) -> None:
 async def test_press_records_with_configured_duration(
     hass, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entry = await _setup_entry(
+    entry = await setup_entry(
         hass,
         tmp_path,
         {CONF_CAMERAS: ["camera.front"], CONF_DURATION: 5},
     )
-    recorded = _register_camera_record(hass)
-    _patch_ffmpeg(monkeypatch)
+    recorded = register_camera_record(hass)
+    patch_ffmpeg_exec(monkeypatch)
     entity_id = _button_entries(hass, entry)[0].entity_id
     manifest_path = tmp_path / "manifest.json"
 
@@ -183,7 +126,7 @@ async def test_press_records_with_configured_duration(
 async def test_press_failure_propagates_and_entity_stays_available(
     hass, tmp_path: Path
 ) -> None:
-    entry = await _setup_entry(hass, tmp_path, {CONF_CAMERAS: ["camera.front"]})
+    entry = await setup_entry(hass, tmp_path, {CONF_CAMERAS: ["camera.front"]})
 
     async def failing_record(call) -> None:
         raise HomeAssistantError("camera busy")
@@ -210,7 +153,7 @@ async def test_press_failure_propagates_and_entity_stays_available(
 async def test_unload_removes_buttons_and_options_reload_updates_them(
     hass, tmp_path: Path
 ) -> None:
-    entry = await _setup_entry(hass, tmp_path, {CONF_CAMERAS: ["camera.front"]})
+    entry = await setup_entry(hass, tmp_path, {CONF_CAMERAS: ["camera.front"]})
     assert _loaded_button_ids(hass) == {"button.record_front"}
 
     assert await hass.config_entries.async_unload(entry.entry_id)

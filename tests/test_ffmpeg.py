@@ -15,58 +15,7 @@ from custom_components.vision_gifs.ffmpeg import (
     build_ffmpeg_args,
     run_ffmpeg,
 )
-
-
-class FakeProcess:
-    """Minimal subprocess double for ffmpeg tests."""
-
-    def __init__(
-        self,
-        *,
-        returncode: int = 0,
-        stderr: bytes = b"",
-        hang: bool = False,
-    ) -> None:
-        self.returncode = returncode
-        self.stderr = stderr
-        self.hang = hang
-        self.produce_output = True
-        self.output_path: str | None = None
-        self.kill_calls = 0
-        self.terminate_calls = 0
-        self.communicate_calls = 0
-        self.started = asyncio.Event()
-        self._released = asyncio.Event()
-
-    def kill(self) -> None:
-        self.kill_calls += 1
-        self._released.set()
-
-    def terminate(self) -> None:
-        self.terminate_calls += 1
-        self._released.set()
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        self.communicate_calls += 1
-        self.started.set()
-        if self.hang and not self._released.is_set():
-            await self._released.wait()
-        if self.output_path is not None:
-            Path(self.output_path).write_bytes(b"GIF")
-        return b"", self.stderr
-
-
-def _patch_exec(monkeypatch: pytest.MonkeyPatch, proc: FakeProcess) -> list:
-    calls: list = []
-
-    async def fake_exec(*args, **kwargs):
-        calls.append((args, kwargs))
-        if proc.produce_output:
-            proc.output_path = args[-1]
-        return proc
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    return calls
+from tests.helpers import FakeProcess, patch_ffmpeg_exec
 
 
 def test_build_ffmpeg_args() -> None:
@@ -108,7 +57,7 @@ async def test_run_ffmpeg_success_replaces_target_atomically(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(clip, gif, 3.5, 4, 320)
     proc = FakeProcess()
-    calls = _patch_exec(monkeypatch, proc)
+    calls = patch_ffmpeg_exec(monkeypatch, proc)
 
     result = await run_ffmpeg(args)
 
@@ -132,7 +81,7 @@ async def test_run_ffmpeg_nonzero_exit_logs_stderr_tail_and_cleans_tmp(
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     stderr = b"A" * 600 + b"TAIL"
     proc = FakeProcess(returncode=1, stderr=stderr)
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     with (
         caplog.at_level(logging.ERROR),
@@ -155,7 +104,7 @@ async def test_run_ffmpeg_timeout_kills_process_and_cleans_tmp(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FakeProcess(hang=True)
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     with pytest.raises(FFmpegTimeoutError):
         await run_ffmpeg(args, timeout=0.01)
@@ -174,7 +123,7 @@ async def test_run_ffmpeg_missing_output_raises(
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FakeProcess()
     proc.produce_output = False
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     with pytest.raises(FFmpegError, match="no output"):
         await run_ffmpeg(args)
@@ -201,7 +150,7 @@ async def test_run_ffmpeg_unexpected_error_kills_process_and_cleans_tmp(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FailingProcess()
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     with pytest.raises(RuntimeError, match="broken pipe"):
         await run_ffmpeg(args)
@@ -218,7 +167,7 @@ async def test_run_ffmpeg_cancellation_terminates_and_cleans_tmp(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FakeProcess(hang=True)
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     task = asyncio.create_task(run_ffmpeg(args, timeout=5))
     await proc.started.wait()
@@ -239,7 +188,7 @@ async def test_run_ffmpeg_replace_failure_cleans_tmp(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FakeProcess()
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     def failing_replace(src, dst):
         raise OSError("replace failed")
@@ -264,7 +213,7 @@ async def test_run_ffmpeg_nonzero_exit_without_stderr(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = FakeProcess(returncode=2)
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     with pytest.raises(FFmpegError, match="exit code 2"):
         await run_ffmpeg(args)
@@ -300,7 +249,7 @@ async def test_run_ffmpeg_cancellation_kills_when_terminate_ignored(
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
     proc = StubbornProcess()
-    _patch_exec(monkeypatch, proc)
+    patch_ffmpeg_exec(monkeypatch, proc)
 
     task = asyncio.create_task(run_ffmpeg(args, timeout=5))
     await proc.started.wait()

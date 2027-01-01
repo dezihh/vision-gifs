@@ -19,6 +19,7 @@ from custom_components.vision_gifs.const import (
 )
 from custom_components.vision_gifs.ffmpeg import FFmpegError
 from custom_components.vision_gifs.pipeline import VisionGIFsPipeline
+from tests.helpers import patch_ffmpeg_exec, register_camera_record, write_clip
 
 
 class FakeClock:
@@ -34,57 +35,6 @@ class FakeClock:
     async def sleep(self, delay: float) -> None:
         self.delays.append(delay)
         self.now += delay
-
-
-class FakeProcess:
-    """Minimal subprocess double for ffmpeg."""
-
-    def __init__(
-        self,
-        *,
-        returncode: int = 0,
-        stderr: bytes = b"",
-        produce_output: bool = True,
-    ) -> None:
-        self.returncode = returncode
-        self.stderr = stderr
-        self.produce_output = produce_output
-        self.output_path: str | None = None
-
-    def kill(self) -> None:
-        pass
-
-    def terminate(self) -> None:
-        pass
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        if self.produce_output and self.output_path is not None:
-            Path(self.output_path).write_bytes(b"GIF")
-        return b"", self.stderr
-
-
-def _make_ffmpeg(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    returncode: int = 0,
-    stderr: bytes = b"",
-    produce_output: bool = True,
-) -> list:
-    calls: list = []
-
-    async def fake_exec(*args, **kwargs):
-        proc = FakeProcess(
-            returncode=returncode,
-            stderr=stderr,
-            produce_output=produce_output,
-        )
-        if produce_output:
-            proc.output_path = args[-1]
-        calls.append((args, kwargs))
-        return proc
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    return calls
 
 
 def _pipeline(
@@ -103,27 +53,12 @@ def _pipeline(
     )
 
 
-def _register_camera_record(hass, handler) -> list[dict]:
-    calls: list[dict] = []
-
-    async def wrapper(call) -> None:
-        calls.append(dict(call.data))
-        await handler(call)
-
-    hass.services.async_register("camera", "record", wrapper)
-    return calls
-
-
-async def _write_clip(call) -> None:
-    Path(call.data["filename"]).write_bytes(b"video")
-
-
 async def test_record_happy_path(hass, tmp_path: Path, monkeypatch) -> None:
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock, uuid_factory=lambda: "clip-1")
     await pipeline.async_setup()
-    recorded = _register_camera_record(hass, _write_clip)
-    ffmpeg_calls = _make_ffmpeg(monkeypatch)
+    recorded = register_camera_record(hass, write_clip)
+    ffmpeg_calls = patch_ffmpeg_exec(monkeypatch)
 
     result = await pipeline.record("camera.front")
 
@@ -184,8 +119,8 @@ async def test_record_timeout_while_polling_stability(
         poll_interval=0.5,
     )
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await pipeline.record("camera.front", 2)
@@ -207,8 +142,8 @@ async def test_record_missing_clip_file_raises_and_cleans_up(
     async def do_not_record(call) -> None:
         return None
 
-    _register_camera_record(hass, do_not_record)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, do_not_record)
+    patch_ffmpeg_exec(monkeypatch)
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await pipeline.record("camera.front", 2)
@@ -230,8 +165,8 @@ async def test_record_empty_clip_file_raises_and_cleans_up(
     async def write_empty(call) -> None:
         Path(call.data["filename"]).write_bytes(b"")
 
-    _register_camera_record(hass, write_empty)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_empty)
+    patch_ffmpeg_exec(monkeypatch)
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await pipeline.record("camera.front", 2)
@@ -249,8 +184,8 @@ async def test_record_ffmpeg_error_cleans_up_without_manifest_entry(
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock)
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(
         monkeypatch,
         returncode=1,
         stderr=b"conversion exploded",
@@ -274,7 +209,7 @@ async def test_record_missing_ffmpeg_binary_raises_home_assistant_error(
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock)
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
+    register_camera_record(hass, write_clip)
 
     async def missing_exec(*args, **kwargs):
         raise FileNotFoundError("ffmpeg")
@@ -303,8 +238,8 @@ async def test_record_camera_service_error_cleans_up(
     async def fail(call) -> None:
         raise HomeAssistantError("camera offline")
 
-    _register_camera_record(hass, fail)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, fail)
+    patch_ffmpeg_exec(monkeypatch)
 
     with pytest.raises(HomeAssistantError, match="camera offline"):
         await pipeline.record("camera.front", 2)
@@ -325,8 +260,8 @@ async def test_record_unexpected_camera_error_is_wrapped_and_cleans_up(
     async def fail(call) -> None:
         raise RuntimeError("unexpected backend failure")
 
-    _register_camera_record(hass, fail)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, fail)
+    patch_ffmpeg_exec(monkeypatch)
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await pipeline.record("camera.front", 2)
@@ -344,8 +279,8 @@ async def test_record_manifest_save_failure_cleans_up_files(
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock, uuid_factory=lambda: "clip-1")
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     async def fail_add(entry) -> None:
         raise OSError("disk full")
@@ -366,8 +301,8 @@ async def test_record_validates_camera_entity_before_any_side_effect(
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock)
     await pipeline.async_setup()
-    recorded = _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    recorded = register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     for invalid in ("sensor.front", "camera", "camera.", "", 5, None):
         with pytest.raises(ServiceValidationError):
@@ -385,8 +320,8 @@ async def test_record_validates_duration_before_any_side_effect(
     clock = FakeClock()
     pipeline = _pipeline(hass, tmp_path, clock)
     await pipeline.async_setup()
-    recorded = _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    recorded = register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     for invalid in (1, 121, 2.5, True, "5"):
         with pytest.raises(ServiceValidationError):
@@ -428,7 +363,7 @@ async def test_record_serializes_parallel_calls_for_same_camera(
         events.append(("end", index))
 
     hass.services.async_register("camera", "record", handler)
-    _make_ffmpeg(monkeypatch)
+    patch_ffmpeg_exec(monkeypatch)
 
     task1 = asyncio.create_task(pipeline.record("camera.front", 2))
     await first_started.wait()
@@ -473,8 +408,8 @@ async def test_record_uses_injected_wall_clock_for_timestamps(
         wall_clock=lambda: next(wall_times),
     )
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     await pipeline.record("camera.front")
 
@@ -505,8 +440,8 @@ async def test_record_returns_after_first_content_poll_when_stability_disabled(
         uuid_factory=lambda: "clip-1",
     )
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     result = await pipeline.record("camera.front", 2)
 
@@ -533,8 +468,8 @@ async def test_record_deletes_original_clip_and_uses_custom_clips_dir(
         uuid_factory=lambda: "clip-1",
     )
     await pipeline.async_setup()
-    recorded = _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    recorded = register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     result = await pipeline.record("camera.front")
 
@@ -575,8 +510,8 @@ async def test_record_delete_clip_failure_logs_warning_and_keeps_path(
         uuid_factory=lambda: "clip-1",
     )
     await pipeline.async_setup()
-    _register_camera_record(hass, _write_clip)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, write_clip)
+    patch_ffmpeg_exec(monkeypatch)
 
     def failing_unlink(path: Path) -> None:
         raise OSError("permission denied")
@@ -611,8 +546,8 @@ async def test_record_cleanup_logs_unlink_error_and_keeps_path(
     async def fail(call) -> None:
         raise HomeAssistantError("camera offline")
 
-    _register_camera_record(hass, fail)
-    _make_ffmpeg(monkeypatch)
+    register_camera_record(hass, fail)
+    patch_ffmpeg_exec(monkeypatch)
 
     with (
         caplog.at_level(logging.DEBUG),
@@ -648,7 +583,7 @@ async def test_record_runs_parallel_calls_for_different_cameras(
         await both_started.wait()
 
     hass.services.async_register("camera", "record", handler)
-    _make_ffmpeg(monkeypatch)
+    patch_ffmpeg_exec(monkeypatch)
 
     results = await asyncio.gather(
         pipeline.record("camera.front", 2),

@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.vision_gifs as integration
 from custom_components.vision_gifs import (
@@ -25,13 +24,11 @@ from custom_components.vision_gifs.const import (
     CONF_RETENTION_DAYS,
     DOMAIN,
 )
+from tests.helpers import make_entry
 
 
 async def test_setup_and_unload_entry(hass, tmp_path) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -50,10 +47,7 @@ async def test_setup_and_unload_entry(hass, tmp_path) -> None:
 async def test_setup_retries_when_media_dir_cannot_be_created(hass, tmp_path) -> None:
     blocker = tmp_path / "not-a-directory"
     blocker.write_bytes(b"file")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(blocker)},
     )
     entry.add_to_hass(hass)
@@ -65,10 +59,7 @@ async def test_setup_retries_when_media_dir_cannot_be_created(hass, tmp_path) ->
 
 async def test_setup_retries_when_manifest_is_corrupt(hass, tmp_path) -> None:
     (tmp_path / "manifest.json").write_text("{not json", encoding="utf-8")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -82,10 +73,7 @@ async def test_setup_retries_when_manifest_is_corrupt(hass, tmp_path) -> None:
 
 async def test_setup_retries_when_paths_are_not_allowed(hass, tmp_path) -> None:
     hass.config.allowlist_external_dirs.clear()
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -99,10 +87,7 @@ async def test_setup_retries_when_paths_are_not_allowed(hass, tmp_path) -> None:
 async def test_setup_rolls_back_when_platform_forward_fails(
     hass, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -143,10 +128,7 @@ async def test_setup_rolls_back_when_platform_forward_fails(
 async def test_setup_rolls_back_side_effects_when_service_setup_fails(
     hass, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -196,10 +178,7 @@ async def test_setup_rolls_back_side_effects_when_service_setup_fails(
 
 
 async def test_options_update_reloads_entry(hass, tmp_path) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
@@ -228,10 +207,7 @@ async def test_options_update_reloads_entry(hass, tmp_path) -> None:
 async def test_unload_cancels_running_attach(
     hass, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
+    entry = make_entry(
         options={CONF_MEDIA_DIR: str(tmp_path)},
     )
     entry.add_to_hass(hass)
