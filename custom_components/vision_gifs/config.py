@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    CAMERA_ENTITY_RE,
     CLIPS_DIRNAME,
     CONF_CAMERAS,
     CONF_CLIPS_DIR,
@@ -29,6 +30,14 @@ from .const import (
     DEFAULT_MEDIA_DIR,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_WIDTH,
+    MAX_DURATION,
+    MAX_FPS,
+    MAX_RETENTION_DAYS,
+    MAX_WIDTH,
+    MIN_DURATION,
+    MIN_FPS,
+    MIN_RETENTION_DAYS,
+    MIN_WIDTH,
 )
 
 DEFAULT_OPTIONS: dict[str, Any] = {
@@ -44,7 +53,6 @@ DEFAULT_OPTIONS: dict[str, Any] = {
 
 _FORBIDDEN_MEDIA_DIRS = (Path("/etc"), Path("/config"))
 _KEYFRAME_STEM_RE = re.compile(r"^[\w.-]+$")
-_CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 
 
 def _validate_directory(
@@ -109,7 +117,7 @@ def validate_cameras(raw: Any) -> list[str]:
     cameras: list[str] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, str) or not item or not _CAMERA_ENTITY_RE.match(item):
+        if not isinstance(item, str) or not item or not CAMERA_ENTITY_RE.match(item):
             raise ValueError(f"Invalid camera entity: {item!r}")
         if item in seen:
             raise ValueError(f"Duplicate camera entity: {item!r}")
@@ -183,19 +191,22 @@ def options_schema(defaults: Mapping[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_DURATION,
                 default=defaults.get(CONF_DURATION, DEFAULT_DURATION),
-            ): vol.All(validate_int, vol.Range(min=2, max=120)),
+            ): vol.All(validate_int, vol.Range(min=MIN_DURATION, max=MAX_DURATION)),
             vol.Required(
                 CONF_FPS,
                 default=defaults.get(CONF_FPS, DEFAULT_FPS),
-            ): vol.All(validate_int, vol.Range(min=1, max=15)),
+            ): vol.All(validate_int, vol.Range(min=MIN_FPS, max=MAX_FPS)),
             vol.Required(
                 CONF_WIDTH,
                 default=defaults.get(CONF_WIDTH, DEFAULT_WIDTH),
-            ): vol.All(validate_int, vol.Range(min=160, max=1920)),
+            ): vol.All(validate_int, vol.Range(min=MIN_WIDTH, max=MAX_WIDTH)),
             vol.Required(
                 CONF_RETENTION_DAYS,
                 default=defaults.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
-            ): vol.All(validate_int, vol.Range(min=1, max=90)),
+            ): vol.All(
+                validate_int,
+                vol.Range(min=MIN_RETENTION_DAYS, max=MAX_RETENTION_DAYS),
+            ),
             vol.Optional(
                 CONF_CAMERAS,
                 default=defaults.get(CONF_CAMERAS, DEFAULT_CAMERAS),
@@ -235,4 +246,23 @@ def get_options(
         options[CONF_CAMERAS] = validate_cameras(options.get(CONF_CAMERAS))
     except ValueError:
         options[CONF_CAMERAS] = list(DEFAULT_CAMERAS)
+
+    for key, default, minimum, maximum in (
+        (CONF_DURATION, DEFAULT_DURATION, MIN_DURATION, MAX_DURATION),
+        (CONF_FPS, DEFAULT_FPS, MIN_FPS, MAX_FPS),
+        (CONF_WIDTH, DEFAULT_WIDTH, MIN_WIDTH, MAX_WIDTH),
+        (
+            CONF_RETENTION_DAYS,
+            DEFAULT_RETENTION_DAYS,
+            MIN_RETENTION_DAYS,
+            MAX_RETENTION_DAYS,
+        ),
+    ):
+        value = options.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not minimum <= value <= maximum
+        ):
+            options[key] = default
     return options

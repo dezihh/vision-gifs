@@ -20,6 +20,7 @@ from .const import (
     GIFS_DIRNAME,
     MANIFEST_FILENAME,
 )
+from .filesystem import resolve_path, resolve_within, unlink_quiet
 
 _LOGGER = logging.getLogger(__name__)
 _ALLOWED_SUFFIXES = frozenset({".mp4", ".gif"})
@@ -111,7 +112,7 @@ class ManifestStore:
                 os.fsync(handle.fileno())
             os.replace(tmp_path, self.manifest_path)
         except BaseException:
-            _unlink_quiet(tmp_path)
+            unlink_quiet(tmp_path)
             raise
 
     async def _async_run_executor(self, func: Callable[..., Any], *args: Any) -> Any:
@@ -223,15 +224,14 @@ class ManifestStore:
         candidate = Path(raw_path)
         if not candidate.is_absolute():
             return None
-        try:
-            resolved = candidate.resolve()
-        except OSError, RuntimeError:
+        resolved = resolve_path(candidate)
+        if resolved is None:
             return None
         suffix = resolved.suffix.lower()
         if suffix not in _ALLOWED_SUFFIXES:
             return None
-        root = self.clips_dir.resolve() if suffix == ".mp4" else self.gifs_dir.resolve()
-        if not resolved.is_relative_to(root):
+        root = self.clips_dir if suffix == ".mp4" else self.gifs_dir
+        if resolve_within(resolved, root) is None:
             return None
         return resolved
 
@@ -325,10 +325,3 @@ def _normalize_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(normalized.get(key), Path):
             normalized[key] = str(normalized[key])
     return normalized
-
-
-def _unlink_quiet(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass

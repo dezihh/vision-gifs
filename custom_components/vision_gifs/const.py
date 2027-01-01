@@ -1,5 +1,7 @@
 """Constants for the Vision GIFs integration."""
 
+import re
+
 DOMAIN = "vision_gifs"
 NAME = "Vision GIFs"
 
@@ -21,6 +23,16 @@ DEFAULT_FPS = 2
 DEFAULT_WIDTH = 640
 DEFAULT_RETENTION_DAYS = 7
 DEFAULT_CAMERAS: list[str] = []
+
+CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
+MIN_DURATION = 2
+MAX_DURATION = 120
+MIN_FPS = 1
+MAX_FPS = 15
+MIN_WIDTH = 160
+MAX_WIDTH = 1920
+MIN_RETENTION_DAYS = 1
+MAX_RETENTION_DAYS = 90
 
 STABLE_INTERVAL = 0.5
 STABLE_DURATION = 2.0

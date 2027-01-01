@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .const import FFMPEG_TIMEOUT
+from .filesystem import unlink_quiet
 
 _LOGGER = logging.getLogger(__name__)
 _STDERR_LOG_LIMIT = 500
@@ -57,15 +58,13 @@ def _tmp_gif_path(gif_path: Path) -> Path:
     return gif_path.with_suffix(".tmp.gif")
 
 
-def _unlink_quiet(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        _LOGGER.debug("Could not remove temporary file %s", path)
-
-
 async def _cleanup_tmp(path: Path) -> None:
-    await asyncio.to_thread(_unlink_quiet, path)
+    await asyncio.to_thread(
+        unlink_quiet,
+        path,
+        logger=_LOGGER,
+        message="Could not remove temporary file %s",
+    )
 
 
 def _decode_stderr(stderr: bytes | None) -> str:

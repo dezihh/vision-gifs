@@ -625,6 +625,26 @@ def test_get_options_handles_missing_or_invalid_cameras() -> None:
     assert get_options(entry)[CONF_CAMERAS] == ["camera.front"]
 
 
+@pytest.mark.parametrize(
+    "bad_options",
+    [
+        {CONF_DURATION: 1},
+        {CONF_DURATION: "15"},
+        {CONF_FPS: 0},
+        {CONF_FPS: True},
+        {CONF_WIDTH: 159},
+        {CONF_WIDTH: None},
+        {CONF_RETENTION_DAYS: 91},
+        {CONF_RETENTION_DAYS: 1.5},
+    ],
+)
+def test_get_options_falls_back_for_invalid_numeric_values(bad_options) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options=bad_options)
+    options = get_options(entry)
+    for key in bad_options:
+        assert options[key] == DEFAULT_OPTIONS[key]
+
+
 def test_resolve_clips_dir_falls_back_to_media_dir() -> None:
     assert resolve_clips_dir("/media/custom", None) == "/media/custom/clips"
     assert resolve_clips_dir("/media/custom", "") == "/media/custom/clips"

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
@@ -19,6 +18,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .config import DEFAULT_OPTIONS, resolve_clips_dir, safe_keyframe_stem
 from .const import (
     ATTACH_WINDOW,
+    CAMERA_ENTITY_RE,
     CONF_CLIPS_DIR,
     CONF_DELETE_CLIPS_AFTER_CONVERSION,
     CONF_DURATION,
@@ -27,40 +27,41 @@ from .const import (
     CONF_RETENTION_DAYS,
     CONF_WIDTH,
     FFMPEG_TIMEOUT,
+    MAX_DURATION,
+    MIN_DURATION,
     STABLE_DURATION,
     STABLE_INTERVAL,
     STABLE_TIMEOUT,
 )
 from .ffmpeg import FFmpegError, build_ffmpeg_args, run_ffmpeg
+from .filesystem import resolve_within, unlink_quiet
 from .storage import ManifestStore
 
 _LOGGER = logging.getLogger(__name__)
-_CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
 ATTR_CAMERA_ENTITY = "camera_entity"
 ATTR_KEY_FRAME = "key_frame"
 ATTR_FILENAME = "filename"
 ATTR_ENTITY_ID = "entity_id"
-MIN_DURATION = 2
-MAX_DURATION = 120
+
+
+def validate_camera_entity(camera_entity: Any) -> str:
+    """Validate a camera entity value and return it narrowed to a string."""
+    if not isinstance(camera_entity, str) or not CAMERA_ENTITY_RE.match(camera_entity):
+        raise ServiceValidationError(
+            f"camera_entity must be a camera entity, got {camera_entity!r}"
+        )
+    return camera_entity
 
 
 def _resolve_keyframe_target_sync(gifs_dir: Path, stem: str) -> Path | None:
     """Resolve a key frame target and verify it stays in the GIF directory."""
-    gifs_root = gifs_dir.resolve()
-    target = (gifs_dir / f"{stem}.gif").resolve()
-    if not target.is_relative_to(gifs_root) or target.parent != gifs_root:
-        return None
-    return target
+    return resolve_within(gifs_dir / f"{stem}.gif", gifs_dir, direct_child=True)
 
 
 def _resolve_gif_source_sync(source: Path, gifs_dir: Path) -> Path:
     """Validate that a source path is a GIF inside the GIF directory."""
-    gifs_root = gifs_dir.resolve()
-    resolved_source = source.resolve()
-    if (
-        not resolved_source.is_relative_to(gifs_root)
-        or resolved_source.suffix.lower() != ".gif"
-    ):
+    resolved_source = resolve_within(source, gifs_dir)
+    if resolved_source is None or resolved_source.suffix.lower() != ".gif":
         raise OSError(f"Source escapes the GIF directory or is not a GIF: {source}")
     return resolved_source
 
@@ -74,13 +75,9 @@ def _ensure_gif_source_exists_sync(source: Path, gifs_dir: Path) -> None:
 
 def _attach_rename_sync(source: Path, target: Path, gifs_dir: Path) -> None:
     """Rename a GIF into its key frame target after path checks."""
-    gifs_root = gifs_dir.resolve()
     resolved_source = _resolve_gif_source_sync(source, gifs_dir)
-    resolved_target = target.resolve()
-    if (
-        not resolved_target.is_relative_to(gifs_root)
-        or resolved_target.parent != gifs_root
-    ):
+    resolved_target = resolve_within(target, gifs_dir, direct_child=True)
+    if resolved_target is None:
         raise OSError(f"Target escapes the GIF directory: {target}")
     if resolved_source == resolved_target:
         return
@@ -98,16 +95,9 @@ def _file_size_sync(path: Path) -> int:
         return 0
 
 
-def _unlink_quiet(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        _LOGGER.debug("Could not remove file %s", path)
-
-
 def _cleanup_paths(paths: Iterable[Path]) -> None:
     for path in paths:
-        _unlink_quiet(path)
+        unlink_quiet(path, logger=_LOGGER)
 
 
 def _unlink_file_sync(path: Path) -> None:
@@ -184,11 +174,11 @@ class VisionGIFsPipeline:
 
     async def record(
         self,
-        camera_entity: Any,
+        camera_entity: str,
         duration: int | None = None,
     ) -> dict[str, Any]:
         """Record a clip from a camera and convert it to a GIF."""
-        self._validate_camera_entity(camera_entity)
+        camera_entity = validate_camera_entity(camera_entity)
         resolved_duration = self._resolve_duration(duration)
         task = asyncio.current_task()
         if task is not None:
@@ -215,14 +205,6 @@ class VisionGIFsPipeline:
             if entry.users == 0 and self._camera_locks.get(camera_entity) is entry:
                 del self._camera_locks[camera_entity]
 
-    def _validate_camera_entity(self, camera_entity: Any) -> None:
-        if not isinstance(camera_entity, str) or not _CAMERA_ENTITY_RE.match(
-            camera_entity
-        ):
-            raise ServiceValidationError(
-                f"camera_entity must be a camera entity, got {camera_entity!r}"
-            )
-
     async def _async_resolve_keyframe(
         self, camera_entity: str, key_frame: Any
     ) -> tuple[str, Path] | None:
@@ -245,11 +227,11 @@ class VisionGIFsPipeline:
 
     async def attach(
         self,
-        camera_entity: Any,
+        camera_entity: str,
         key_frame: Any = None,
     ) -> dict[str, Any]:
         """Attach the newest eligible GIF of a camera to a key frame name."""
-        self._validate_camera_entity(camera_entity)
+        camera_entity = validate_camera_entity(camera_entity)
         task = asyncio.current_task()
         if task is not None:
             self._active_tasks.add(task)
