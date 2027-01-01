@@ -404,3 +404,153 @@ describe("viewer", () => {
     expect(el(card.shadowRoot, ".viewer").hidden).toBe(true);
   });
 });
+
+describe("visibility options", () => {
+  beforeEach(() => {
+    vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+    vi.spyOn(window.history, "back").mockImplementation(() => {});
+  });
+
+  /**
+   * @param {Partial<import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").GalleryConfig>} [config]
+   * @param {Partial<import("../../custom_components/vision_gifs/frontend/vision-gallery-card.js").GalleryEvent>} [event]
+   */
+  async function renderEvent(config = {}, event = {}) {
+    const card = makeCard(config);
+    setHass(card, {
+      callWS: vi.fn().mockResolvedValue({ url: "http://ha/media/abc.gif" }),
+      states: { "camera.front": { attributes: { friendly_name: "Front Door" } } },
+    });
+    card._events = [
+      makeEvent({
+        key_frame: "/media/vision_gifs/gifs/front.abc.gif",
+        title: "Motion",
+        description: "Person at door",
+        ...event,
+      }),
+    ];
+    await card._render();
+    return card;
+  }
+
+  it("renders all elements by default", async () => {
+    const card = await renderEvent();
+    const ev = el(card.shadowRoot, ".ev");
+    expect(el(ev, ".title").textContent).toBe("Motion");
+    expect(el(ev, ".meta").textContent).toContain("Front Door");
+    expect(el(ev, ".meta").textContent).not.toBe("Front Door");
+    expect(el(ev, ".desc").textContent).toBe("Person at door");
+
+    ev.click();
+    expect(el(card.shadowRoot, ".vtitle").textContent).toBe("Motion");
+    expect(el(card.shadowRoot, ".vmeta").textContent).toContain("Front Door");
+    expect(el(card.shadowRoot, ".vmeta").textContent).toContain("GIF");
+    expect(el(card.shadowRoot, ".vsum").textContent).toBe("Person at door");
+  });
+
+  it("hides the list title only when show_title is false", async () => {
+    const card = await renderEvent({ show_title: false });
+    const ev = el(card.shadowRoot, ".ev");
+    expect(ev.querySelector(".title")).toBeNull();
+    expect(el(ev, ".meta").textContent).toContain("Front Door");
+    expect(el(ev, ".desc").textContent).toBe("Person at door");
+  });
+
+  it("keeps the title when show_title is true", async () => {
+    const card = await renderEvent({ show_title: true });
+    expect(el(el(card.shadowRoot, ".ev"), ".title").textContent).toBe("Motion");
+  });
+
+  it("hides the fallback title when show_title is false and title is empty", async () => {
+    const card = await renderEvent({ show_title: false }, { title: "" });
+    const ev = el(card.shadowRoot, ".ev");
+    expect(ev.querySelector(".title")).toBeNull();
+    expect(ev.innerHTML).not.toContain(">Event<");
+  });
+
+  it("hides only the time when show_time is false", async () => {
+    const card = await renderEvent({ show_time: false });
+    const ev = el(card.shadowRoot, ".ev");
+    expect(el(ev, ".meta").textContent).toBe("Front Door");
+    expect(el(ev, ".title").textContent).toBe("Motion");
+    expect(el(ev, ".desc").textContent).toBe("Person at door");
+  });
+
+  it("hides only the camera when show_camera is false", async () => {
+    const card = await renderEvent({ show_camera: false });
+    const ev = el(card.shadowRoot, ".ev");
+    const meta = el(ev, ".meta").textContent;
+    expect(meta).not.toBe("");
+    expect(meta).not.toContain("Front Door");
+    expect(meta).not.toContain(" ·");
+  });
+
+  it("omits the meta element when time and camera are hidden", async () => {
+    const card = await renderEvent({ show_time: false, show_camera: false });
+    const ev = el(card.shadowRoot, ".ev");
+    expect(ev.querySelector(".meta")).toBeNull();
+    expect(el(ev, ".title").textContent).toBe("Motion");
+    expect(el(ev, ".desc").textContent).toBe("Person at door");
+  });
+
+  it("hides the description and its fallback text when show_description is false", async () => {
+    const card = await renderEvent({ show_description: false }, { description: "" });
+    const ev = el(card.shadowRoot, ".ev");
+    expect(ev.querySelector(".desc")).toBeNull();
+    expect(ev.innerHTML).not.toContain("No LLM description available.");
+  });
+
+  it("applies visibility options to the fullscreen viewer", async () => {
+    const card = await renderEvent({
+      show_title: false,
+      show_time: false,
+      show_camera: false,
+      show_description: false,
+    });
+    el(card.shadowRoot, ".ev").click();
+    const vtitle = el(card.shadowRoot, ".vtitle");
+    const vmeta = el(card.shadowRoot, ".vmeta");
+    const vsum = el(card.shadowRoot, ".vsum");
+    expect(vtitle.textContent).toBe("");
+    expect(vtitle.style.display).toBe("none");
+    expect(vmeta.textContent).toBe("GIF");
+    expect(vmeta.style.display).toBe("");
+    expect(vsum.textContent).toBe("");
+    expect(vsum.style.display).toBe("none");
+  });
+
+  it("hides viewer time and camera but keeps the GIF badge", async () => {
+    const card = await renderEvent({ show_time: false, show_camera: false });
+    el(card.shadowRoot, ".ev").click();
+    const vmeta = el(card.shadowRoot, ".vmeta");
+    expect(vmeta.textContent).toBe("GIF");
+    expect(vmeta.style.display).toBe("");
+    expect(el(card.shadowRoot, ".vtitle").textContent).toBe("Motion");
+    expect(el(card.shadowRoot, ".vsum").textContent).toBe("Person at door");
+  });
+
+  it("renders only the camera in the viewer when show_time is false", async () => {
+    const card = await renderEvent({ show_time: false });
+    el(card.shadowRoot, ".ev").click();
+    const vmeta = el(card.shadowRoot, ".vmeta");
+    expect(vmeta.textContent).toBe("Front Door · GIF");
+    expect(vmeta.style.display).toBe("");
+  });
+
+  it("renders only the time in the viewer when show_camera is false", async () => {
+    const card = await renderEvent({ show_camera: false });
+    el(card.shadowRoot, ".ev").click();
+    const vmeta = el(card.shadowRoot, ".vmeta");
+    expect(vmeta.textContent).not.toContain("Front Door");
+    expect(vmeta.textContent.endsWith(" · GIF")).toBe(true);
+  });
+
+  it("keeps existing options valid with partial visibility config", async () => {
+    const card = makeCard({ show_title: false, header: "My events" });
+    expect(card.config.show_title).toBe(false);
+    expect(card.config.show_time).toBe(true);
+    expect(card.config.show_camera).toBe(true);
+    expect(card.config.show_description).toBe(true);
+    expect(card.config.limit).toBe(8);
+  });
+});

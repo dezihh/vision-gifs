@@ -36,6 +36,10 @@
  * @property {string[]} cameras
  * @property {string} media_root
  * @property {number | string | null} media_ratio
+ * @property {boolean} show_title
+ * @property {boolean} show_time
+ * @property {boolean} show_camera
+ * @property {boolean} show_description
  */
 
 /**
@@ -73,6 +77,10 @@ const DEFAULT_CONFIG = {
   cameras: [],
   media_root: DEFAULT_MEDIA_ROOT,
   media_ratio: null,
+  show_title: true,
+  show_time: true,
+  show_camera: true,
+  show_description: true,
 };
 
 /**
@@ -353,12 +361,20 @@ class VisionGalleryCard extends HTMLElement {
     const esc = (s) =>
       String(s || "").replace(/[&<>"']/g, (c) => escapes[c]);
 
+    const showTitle = this.config.show_title !== false;
+    const showTime = this.config.show_time !== false;
+    const showCamera = this.config.show_camera !== false;
+    const showDescription = this.config.show_description !== false;
+
     this._grid.innerHTML = "";
     for (const item of items) {
       const time = formatEventTime(item.event.start, {
         day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
       });
       const cameraName = cameraDisplayName(this._hass, item.event);
+      const meta = [showTime ? time : "", showCamera ? cameraName : ""]
+        .filter(Boolean)
+        .join(" · ");
       const div = document.createElement("div");
       div.className = "ev";
       div.innerHTML = `
@@ -367,9 +383,9 @@ class VisionGalleryCard extends HTMLElement {
           ${item.isGif ? '<span class="badge">GIF</span>' : ""}
         </div>
         <div class="info">
-          <div class="title">${esc(item.event.title || "Event")}</div>
-          <div class="meta">${esc([time, cameraName].filter(Boolean).join(" · "))}</div>
-          <div class="desc">${esc(item.event.description || "No LLM description available.")}</div>
+          ${showTitle ? `<div class="title">${esc(item.event.title || "Event")}</div>` : ""}
+          ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+          ${showDescription ? `<div class="desc">${esc(item.event.description || "No LLM description available.")}</div>` : ""}
         </div>`;
       const img = /** @type {HTMLImageElement | null} */ (div.querySelector("img"));
       if (img && item.isGif && item.fallback) {
@@ -424,13 +440,27 @@ class VisionGalleryCard extends HTMLElement {
 
   /** @param {GalleryItem} item */
   _open(item) {
-    this._vtitle.textContent = item.event.title || "Event";
+    const showTitle = this.config.show_title !== false;
+    const showTime = this.config.show_time !== false;
+    const showCamera = this.config.show_camera !== false;
+    const showDescription = this.config.show_description !== false;
+    this._vtitle.textContent = showTitle ? item.event.title || "Event" : "";
+    this._vtitle.style.display = showTitle ? "" : "none";
     const time = formatEventTime(item.event.start);
     const cameraName = cameraDisplayName(this._hass, item.event);
-    this._vmeta.textContent = [time, cameraName, item.isGif ? "GIF" : null]
+    const viewerMeta = [
+      showTime ? time : "",
+      showCamera ? cameraName : "",
+      item.isGif ? "GIF" : "",
+    ]
       .filter(Boolean)
       .join(" · ");
-    this._vsum.textContent = item.event.description || "";
+    this._vmeta.textContent = viewerMeta;
+    this._vmeta.style.display = viewerMeta ? "" : "none";
+    this._vsum.textContent = showDescription
+      ? item.event.description || ""
+      : "";
+    this._vsum.style.display = showDescription ? "" : "none";
     this._vimg.src = item.url || "";
     const downloadLink = /** @type {HTMLAnchorElement} */ (
       this.shadowRoot.querySelector('[data-act="download"]')
