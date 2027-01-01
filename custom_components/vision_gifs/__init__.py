@@ -14,7 +14,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .config import get_options, validate_int
-from .const import CONF_DURATION, DOMAIN
+from .const import CONF_CLIPS_DIR, CONF_DURATION, CONF_MEDIA_DIR, DOMAIN
 from .frontend import async_register_frontend, unregister_frontend
 from .pipeline import ATTR_CAMERA_ENTITY, ATTR_KEY_FRAME, VisionGIFsPipeline
 from .storage import ManifestError
@@ -51,7 +51,16 @@ SERVICE_CLEANUP_SCHEMA = vol.Schema({})
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Vision GIFs from a config entry."""
-    pipeline = VisionGIFsPipeline(hass, get_options(entry))
+    options = await hass.async_add_executor_job(get_options, entry, hass)
+    for key in (CONF_MEDIA_DIR, CONF_CLIPS_DIR):
+        if not await hass.async_add_executor_job(
+            hass.config.is_allowed_path, options[key]
+        ):
+            raise ConfigEntryNotReady(
+                f"Configured {key} is not an allowed Home Assistant path: "
+                f"{options[key]}"
+            )
+    pipeline = VisionGIFsPipeline(hass, options)
     try:
         await pipeline.async_setup()
     except (OSError, ManifestError) as err:

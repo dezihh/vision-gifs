@@ -21,7 +21,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up one record button per configured camera."""
     pipeline: VisionGIFsPipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
-    cameras = get_options(entry)[CONF_CAMERAS]
+    options = await hass.async_add_executor_job(get_options, entry, hass)
+    cameras = options[CONF_CAMERAS]
     async_add_entities(
         VisionGIFsRecordButton(entry, pipeline, camera) for camera in cameras
     )

@@ -225,6 +225,36 @@ async def test_options_flow_rejects_invalid_media_dir(hass) -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "error"),
+    [
+        (CONF_MEDIA_DIR, "invalid_media_dir"),
+        (CONF_CLIPS_DIR, "invalid_clips_dir"),
+    ],
+)
+async def test_options_flow_rejects_path_outside_allowlist(hass, field, error) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    payload = {
+        CONF_MEDIA_DIR: "/media/vision_gifs",
+        CONF_CLIPS_DIR: "/media/vision_gifs/clips",
+        CONF_DURATION: 15,
+        CONF_FPS: 2,
+        CONF_WIDTH: 640,
+        CONF_RETENTION_DAYS: 7,
+        field: "/opt/vision-gifs",
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: error}
+    assert entry.options == {}
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         (CONF_DURATION, 2),
@@ -413,6 +443,49 @@ def test_get_options_derives_clips_dir_from_custom_media_dir() -> None:
         options={CONF_MEDIA_DIR: "/media/custom"},
     )
     assert get_options(entry)[CONF_CLIPS_DIR] == "/media/custom/clips"
+
+
+async def test_get_options_validates_stored_paths(hass, tmp_path) -> None:
+    allowed_media = tmp_path / "allowed-media"
+    allowed_clips = tmp_path / "allowed-clips"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={
+            CONF_MEDIA_DIR: str(allowed_media),
+            CONF_CLIPS_DIR: str(allowed_clips),
+        },
+    )
+    options = await hass.async_add_executor_job(get_options, entry, hass)
+    assert options[CONF_MEDIA_DIR] == str(allowed_media.resolve())
+    assert options[CONF_CLIPS_DIR] == str(allowed_clips.resolve())
+
+    malformed = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={
+            CONF_MEDIA_DIR: "relative/media",
+            CONF_CLIPS_DIR: "/media/../etc",
+        },
+    )
+    options = get_options(malformed)
+    assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+    assert options[CONF_CLIPS_DIR] == "/media/vision_gifs/clips"
+
+    disallowed = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        data={},
+        options={
+            CONF_MEDIA_DIR: "/opt/vision-gifs",
+            CONF_CLIPS_DIR: "/opt/vision-gifs/clips",
+        },
+    )
+    options = await hass.async_add_executor_job(get_options, disallowed, hass)
+    assert options[CONF_MEDIA_DIR] == DEFAULT_OPTIONS[CONF_MEDIA_DIR]
+    assert options[CONF_CLIPS_DIR] == "/media/vision_gifs/clips"
 
 
 async def test_options_flow_rejects_invalid_clips_dir(hass) -> None:

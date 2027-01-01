@@ -26,8 +26,8 @@
           "retention_days": "Retention (days)"
         },
         "data_description": {
-          "media_dir": "Base folder for generated GIFs (gifs/ subfolder) and manifest.json. Default: /media/vision_gifs.",
-          "clips_dir": "Folder for original recorded MP4 clips. Default: clips subfolder inside media_dir. Must be an absolute path without '..', not '/', and not under /etc or /config.",
+          "media_dir": "Base folder for generated GIFs (gifs/ subfolder) and manifest.json. Default: /media/vision_gifs. Must be an allowed Home Assistant path (for example under a configured media directory).",
+          "clips_dir": "Folder for original recorded MP4 clips. Default: clips subfolder inside media_dir. Must be an absolute path without '..', not '/', not under /etc or /config, and inside an allowed Home Assistant path.",
           "delete_clips_after_conversion": "When enabled, the original MP4 clip is deleted right after the GIF is generated; the GIF stays. When disabled, clips are removed after the retention period.",
           "cameras": "One record button is created for each selected camera.",
           "duration": "Recording duration in seconds (2-120).",
@@ -38,8 +38,8 @@
       }
     },
     "error": {
-      "invalid_media_dir": "Media directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
-      "invalid_clips_dir": "Clips directory must be an absolute path without '..', must not be /, and must not be under /etc or /config.",
+      "invalid_media_dir": "Media directory must be an absolute path without '..', must not be / or under /etc or /config, and must be inside an allowed Home Assistant path (for example a configured media directory).",
+      "invalid_clips_dir": "Clips directory must be an absolute path without '..', must not be / or under /etc or /config, and must be inside an allowed Home Assistant path (for example a configured media directory).",
       "invalid_value": "Invalid value for this option.",
       "invalid_cameras": "Cameras must be a list of unique camera entities such as camera.front, without duplicates."
     }

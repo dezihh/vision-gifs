@@ -9,3 +9,10 @@ import pytest
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable loading custom integrations in all tests."""
     yield
+
+
+@pytest.fixture(autouse=True)
+def allow_test_paths(hass, tmp_path):
+    """Allow the test temporary and media paths in Home Assistant's allowlist."""
+    hass.config.allowlist_external_dirs.update({str(tmp_path), "/media"})
+    yield
