@@ -101,3 +101,16 @@ pinned and current. The policy is:
    results.
 3. Make sure the requested review feedback is addressed.
 4. After merge, delete the working branch.
+
+## Release
+
+Versions follow [Semantic Versioning](https://semver.org/).
+
+1. Before a release, update the `version` in
+   `custom_components/vision_gifs/manifest.json` and add the release entry to
+   `CHANGELOG.md` (`## [X.Y.Z] - YYYY-MM-DD`).
+2. Releases are cut only from `main` after all required `main-ci` checks are
+   green, never from unfinished branches.
+3. Tag the release on `main` as `vX.Y.Z` and push the tag.
+4. Create the GitHub release from that tag with `gh release create`, using the
+   matching `CHANGELOG.md` section as the release notes.
