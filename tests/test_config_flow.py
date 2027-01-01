@@ -591,6 +591,7 @@ def test_validate_cameras() -> None:
         ["camera.front", 5],
         [""],
         ["camera.Front"],
+        ["camera.front\n"],
         ["sensor.front"],
     ):
         try:
@@ -629,11 +630,15 @@ def test_get_options_handles_missing_or_invalid_cameras() -> None:
     "bad_options",
     [
         {CONF_DURATION: 1},
+        {CONF_DURATION: 121},
         {CONF_DURATION: "15"},
         {CONF_FPS: 0},
+        {CONF_FPS: 16},
         {CONF_FPS: True},
         {CONF_WIDTH: 159},
+        {CONF_WIDTH: 1921},
         {CONF_WIDTH: None},
+        {CONF_RETENTION_DAYS: 0},
         {CONF_RETENTION_DAYS: 91},
         {CONF_RETENTION_DAYS: 1.5},
     ],
@@ -643,6 +648,26 @@ def test_get_options_falls_back_for_invalid_numeric_values(bad_options) -> None:
     options = get_options(entry)
     for key in bad_options:
         assert options[key] == DEFAULT_OPTIONS[key]
+
+
+@pytest.mark.parametrize(
+    "good_options",
+    [
+        {CONF_DURATION: 2},
+        {CONF_DURATION: 120},
+        {CONF_FPS: 1},
+        {CONF_FPS: 15},
+        {CONF_WIDTH: 160},
+        {CONF_WIDTH: 1920},
+        {CONF_RETENTION_DAYS: 1},
+        {CONF_RETENTION_DAYS: 90},
+    ],
+)
+def test_get_options_keeps_valid_numeric_boundaries(good_options) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title=NAME, data={}, options=good_options)
+    options = get_options(entry)
+    for key, value in good_options.items():
+        assert options[key] == value
 
 
 def test_resolve_clips_dir_falls_back_to_media_dir() -> None:

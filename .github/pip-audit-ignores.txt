@@ -1,7 +1,8 @@
 # Known advisories in Home Assistant's transitive test dependencies.
 # pytest-homeassistant-custom-component==0.13.375 pins homeassistant==2026.10.4,
-# which pins Pillow==12.3.0 and orjson==3.11.9 exactly. Remove these ignores once
-# PHACC supports a newer Home Assistant with fixed dependency pins.
+# which pins Pillow==12.3.0 and orjson==3.11.9 exactly. Reviewed 2027-01-01.
+# Remove these ignores once PHACC supports a newer Home Assistant with fixed
+# dependency pins; track this in workspace TODO.md.
 CVE-2026-112390
 CVE-2026-112391
 CVE-2026-112393

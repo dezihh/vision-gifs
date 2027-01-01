@@ -24,7 +24,7 @@ DEFAULT_WIDTH = 640
 DEFAULT_RETENTION_DAYS = 7
 DEFAULT_CAMERAS: list[str] = []
 
-CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+$")
+CAMERA_ENTITY_RE = re.compile(r"^camera\.[a-z0-9_]+\Z")
 MIN_DURATION = 2
 MAX_DURATION = 120
 MIN_FPS = 1
