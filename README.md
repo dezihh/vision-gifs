@@ -60,7 +60,9 @@ It shows title, camera, time, description and GIF. Click an entry for the
 fullscreen viewer with zoom and download.
 
 `media_ratio` controls the image/text column split, and `media_root` follows a
-custom `media_dir`. All card options are documented in the
+custom `media_dir`. `show_title`, `show_time`, `show_camera`, and
+`show_description` (each default `true`) hide individual text elements in the
+card list and fullscreen viewer. All card options are documented in the
 [Reference](docs/reference.md#gallery-card-options).
 
 <p align="center">

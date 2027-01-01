@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2027-01-01
+
+### Added
+
+- Gallery card options `show_title`, `show_time`, `show_camera`, and
+  `show_description` to hide individual text elements in the card list and
+  fullscreen viewer (#37); defaults keep the existing layout.
+
 ## [1.0.0] - 2027-01-01
 
 Initial public release.

@@ -215,6 +215,10 @@ usage and troubleshooting are in [Usage paths](usage-paths.md).
 | `cameras` | `[]` | Optional list of `camera.*` entity IDs to filter events. |
 | `media_ratio` | `—` (max 280 px) | Percentage of each desktop event row used by the image column (clamped to 10–90); the text column takes the rest. Omit to keep the default layout. On screens ≤ 600 px the layout stacks vertically. |
 | `media_root` | `vision_gifs` | Folder below the Home Assistant local media source (`/media`) that contains `gifs/`. Set it to the `media_dir` path relative to `/media` if you changed the default. |
+| `show_title` | `true` | Show the event title in the card list and fullscreen viewer. Set to `false` to hide it. |
+| `show_time` | `true` | Show the event time in the card list and fullscreen viewer. Set to `false` to hide it. |
+| `show_camera` | `true` | Show the camera name in the card list and fullscreen viewer. Set to `false` to hide it; the fullscreen `GIF` badge stays visible. |
+| `show_description` | `true` | Show the event description in the card list and fullscreen viewer. Set to `false` to hide it. |
 
 The card reads `/api/llmvision/timeline/events?limit=...&days=...` using the
 logged-in Home Assistant user and resolves GIFs through `media_source` under

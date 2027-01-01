@@ -28,3 +28,8 @@ views:
         days: 7
         cameras: []
         media_ratio: 40
+        # Optional visibility toggles (all default to true):
+        # show_title: false
+        # show_time: false
+        # show_camera: false
+        # show_description: false
