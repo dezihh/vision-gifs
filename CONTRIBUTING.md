@@ -34,7 +34,8 @@ make gates-full
   Python tests.
 - `make gates-full`: fast checks plus coverage and diff coverage (90% threshold),
   dead-code scanning, import-cycle/duplicate-code checks, and a transitive
-  dependency audit (documented ignores in `.github/pip-audit-ignores.txt`).
+  dependency audit (documented ignores in `.github/pip-audit-ignores.txt`, see
+  [docs/exceptions.md](docs/exceptions.md)).
 
 For frontend changes, use Node.js 22 and run:
 
