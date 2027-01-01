@@ -54,6 +54,14 @@ def test_manifest_depends_on_http() -> None:
     assert manifest["dependencies"] == ["http"]
 
 
+def test_manifest_declares_hacs_categories() -> None:
+    manifest = _load_json(INTEGRATION / "manifest.json")
+    assert manifest["categories"] == [
+        "security_safety.cameras",
+        "security_safety.doorbells_intercoms",
+    ]
+
+
 def test_strings_match_english_translation() -> None:
     strings = _load_json(INTEGRATION / "strings.json")
     english = _load_json(INTEGRATION / "translations" / "en.json")

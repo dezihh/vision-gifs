@@ -2,6 +2,10 @@
   "domain": "vision_gifs",
   "name": "Vision GIFs",
   "after_dependencies": ["frontend"],
+  "categories": [
+    "security_safety.cameras",
+    "security_safety.doorbells_intercoms"
+  ],
   "codeowners": ["@dezihh"],
   "config_flow": true,
   "dependencies": ["http"],
