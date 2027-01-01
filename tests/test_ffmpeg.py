@@ -121,8 +121,7 @@ async def test_run_ffmpeg_missing_output_raises(
 ) -> None:
     gif = tmp_path / "clip.gif"
     args = build_ffmpeg_args(tmp_path / "clip.mp4", gif, 15, 2, 640)
-    proc = FakeProcess()
-    proc.produce_output = False
+    proc = FakeProcess(produce_output=False)
     patch_ffmpeg_exec(monkeypatch, proc)
 
     with pytest.raises(FFmpegError, match="no output"):
