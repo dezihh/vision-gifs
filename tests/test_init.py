@@ -5,13 +5,20 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.vision_gifs import SERVICE_RECORD
+import custom_components.vision_gifs as integration
+from custom_components.vision_gifs import (
+    PLATFORMS,
+    SERVICE_ATTACH,
+    SERVICE_CLEANUP,
+    SERVICE_RECORD,
+)
 from custom_components.vision_gifs.const import (
     CONF_DURATION,
     CONF_MEDIA_DIR,
@@ -87,6 +94,105 @@ async def test_setup_retries_when_paths_are_not_allowed(hass, tmp_path) -> None:
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert not (tmp_path / "gifs").exists()
+
+
+async def test_setup_rolls_back_when_platform_forward_fails(
+    hass, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Vision GIFs",
+        data={},
+        options={CONF_MEDIA_DIR: str(tmp_path)},
+    )
+    entry.add_to_hass(hass)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        AsyncMock(side_effect=RuntimeError("platform setup failed")),
+    )
+    register_frontend = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.async_register_frontend", register_frontend
+    )
+    register_services = Mock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs._async_register_services", register_services
+    )
+    track_timer = Mock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.async_track_time_interval", track_timer
+    )
+    shutdown = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.VisionGIFsPipeline.async_shutdown", shutdown
+    )
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+    assert not hass.services.has_service(DOMAIN, SERVICE_RECORD)
+    register_frontend.assert_not_awaited()
+    register_services.assert_not_called()
+    track_timer.assert_not_called()
+    shutdown.assert_awaited_once()
+
+
+async def test_setup_rolls_back_side_effects_when_service_setup_fails(
+    hass, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Vision GIFs",
+        data={},
+        options={CONF_MEDIA_DIR: str(tmp_path)},
+    )
+    entry.add_to_hass(hass)
+    register_frontend = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.async_register_frontend", register_frontend
+    )
+    unregister_frontend = Mock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.unregister_frontend", unregister_frontend
+    )
+    timer_cancel = Mock()
+    track_timer = Mock(return_value=timer_cancel)
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.async_track_time_interval", track_timer
+    )
+    original_register_services = integration._async_register_services
+
+    def failing_register_services(hass_arg, pipeline_arg):
+        original_register_services(hass_arg, pipeline_arg)
+        raise RuntimeError("service setup failed")
+
+    monkeypatch.setattr(
+        "custom_components.vision_gifs._async_register_services",
+        failing_register_services,
+    )
+    unload_platforms = AsyncMock(return_value=True)
+    monkeypatch.setattr(hass.config_entries, "async_unload_platforms", unload_platforms)
+    shutdown = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.vision_gifs.VisionGIFsPipeline.async_shutdown", shutdown
+    )
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+    for service in (SERVICE_RECORD, SERVICE_ATTACH, SERVICE_CLEANUP):
+        assert not hass.services.has_service(DOMAIN, service)
+    register_frontend.assert_awaited_once_with(hass)
+    track_timer.assert_called_once()
+    timer_cancel.assert_called_once()
+    unload_platforms.assert_awaited_once_with(entry, PLATFORMS)
+    unregister_frontend.assert_called_once_with(hass)
+    shutdown.assert_awaited_once()
 
 
 async def test_options_update_reloads_entry(hass, tmp_path) -> None:

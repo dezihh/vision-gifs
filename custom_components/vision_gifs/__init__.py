@@ -68,24 +68,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"Could not initialize Vision GIFs media directory: {err}"
         ) from err
 
-    await async_register_frontend(hass)
-
-    async def _async_run_retention(_now: Any = None) -> None:
-        try:
-            await pipeline.cleanup()
-        except HomeAssistantError as err:
-            _LOGGER.warning("Retention cleanup failed: %s", err)
-
-    remove_timer = async_track_time_interval(
-        hass, _async_run_retention, RETENTION_INTERVAL
-    )
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
+    runtime: dict[str, Any] = {
         "pipeline": pipeline,
-        "remove_timer": remove_timer,
+        "remove_timer": None,
     }
-    _async_register_services(hass, pipeline)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
+    platforms_loaded = False
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        platforms_loaded = True
+
+        await async_register_frontend(hass)
+
+        async def _async_run_retention(_now: Any = None) -> None:
+            try:
+                await pipeline.cleanup()
+            except HomeAssistantError as err:
+                _LOGGER.warning("Retention cleanup failed: %s", err)
+
+        runtime["remove_timer"] = async_track_time_interval(
+            hass, _async_run_retention, RETENTION_INTERVAL
+        )
+        _async_register_services(hass, pipeline)
+        entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    except BaseException:
+        if platforms_loaded:
+            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        await _async_cleanup_entry(hass, entry.entry_id, runtime)
+        raise
     return True
 
 
@@ -93,18 +103,28 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a Vision GIFs config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        runtime = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-        if runtime is not None:
-            remove_timer = runtime.get("remove_timer")
-            if remove_timer is not None:
-                remove_timer()
-        for service in (SERVICE_RECORD, SERVICE_ATTACH, SERVICE_CLEANUP):
-            if hass.services.has_service(DOMAIN, service):
-                hass.services.async_remove(DOMAIN, service)
-        if runtime is not None:
-            await runtime["pipeline"].async_shutdown()
-        unregister_frontend(hass)
+        runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+        await _async_cleanup_entry(hass, entry.entry_id, runtime)
     return unload_ok
+
+
+async def _async_cleanup_entry(
+    hass: HomeAssistant,
+    entry_id: str,
+    runtime: dict[str, Any] | None,
+) -> None:
+    """Tear down runtime state and global side effects for one entry."""
+    hass.data.get(DOMAIN, {}).pop(entry_id, None)
+    if runtime is not None:
+        remove_timer = runtime.get("remove_timer")
+        if remove_timer is not None:
+            remove_timer()
+    for service in (SERVICE_RECORD, SERVICE_ATTACH, SERVICE_CLEANUP):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)
+    if runtime is not None:
+        await runtime["pipeline"].async_shutdown()
+    unregister_frontend(hass)
 
 
 def _async_register_services(hass: HomeAssistant, pipeline: VisionGIFsPipeline) -> None:
