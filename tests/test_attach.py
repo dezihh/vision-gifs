@@ -10,10 +10,8 @@ import time
 from pathlib import Path
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vision_gifs import (
     SERVICE_ATTACH,
@@ -31,6 +29,7 @@ from custom_components.vision_gifs.pipeline import (
     _attach_rename_sync,
     _resolve_keyframe_target_sync,
 )
+from tests.helpers import setup_entry
 
 
 class FakeWallClock:
@@ -582,16 +581,7 @@ async def test_attach_concurrent_calls_only_attach_once(hass, tmp_path: Path) ->
 
 async def test_attach_service_returns_response(hass, tmp_path: Path) -> None:
     clock = FakeWallClock(50_000.0)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path)},
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
+    entry = await setup_entry(hass, tmp_path, {CONF_MEDIA_DIR: str(tmp_path)})
     pipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
     pipeline._wall_clock = clock  # noqa: SLF001
     await _add_entry(pipeline, tmp_path, "clip-1", finished_at=49_950.0)
@@ -618,15 +608,9 @@ async def test_attach_service_returns_response(hass, tmp_path: Path) -> None:
 async def test_cleanup_service_removes_only_expired_unattached(
     hass, tmp_path: Path
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7},
+    entry = await setup_entry(
+        hass, tmp_path, {CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7}
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
     pipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
 
     now = time.time()
@@ -684,15 +668,9 @@ async def test_retention_timer_registered_and_cancelled_on_unload(
         fake_track_time_interval,
     )
 
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7},
+    entry = await setup_entry(
+        hass, tmp_path, {CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7}
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
     pipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
 
     assert str(captured["interval"]) == "1:00:00"
@@ -729,15 +707,9 @@ async def test_retention_timer_logs_cleanup_failure(
         "custom_components.vision_gifs.async_track_time_interval",
         fake_track_time_interval,
     )
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7},
+    entry = await setup_entry(
+        hass, tmp_path, {CONF_MEDIA_DIR: str(tmp_path), CONF_RETENTION_DAYS: 7}
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
     pipeline = hass.data[DOMAIN][entry.entry_id]["pipeline"]
 
     async def failing_cleanup(retention_days: int, now_ts: float | None) -> int:
@@ -753,15 +725,7 @@ async def test_retention_timer_logs_cleanup_failure(
 
 
 async def test_services_registered_with_response_support(hass, tmp_path: Path) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Vision GIFs",
-        data={},
-        options={CONF_MEDIA_DIR: str(tmp_path)},
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    entry = await setup_entry(hass, tmp_path, {CONF_MEDIA_DIR: str(tmp_path)})
 
     for service in (SERVICE_RECORD, SERVICE_ATTACH, SERVICE_CLEANUP):
         assert hass.services.has_service(DOMAIN, service)

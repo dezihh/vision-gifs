@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Required, TypedDict, cast
 
 from homeassistant.core import HomeAssistant
 
@@ -29,6 +29,19 @@ _SECONDS_PER_DAY = 86400
 
 class ManifestError(Exception):
     """Raised when the manifest file cannot be read or parsed."""
+
+
+class ManifestEntry(TypedDict, total=False):
+    """A manifest entry as stored in manifest.json."""
+
+    clip_id: Required[str]
+    gif_path: Required[str]
+    camera_entity: str
+    clip_path: str | None
+    created_at: float
+    finished_at: float | None
+    attached: bool
+    keyframe_stem: str | None
 
 
 class ManifestStore:
@@ -51,7 +64,7 @@ class ManifestStore:
         self.gifs_dir = self.media_dir / GIFS_DIRNAME
         self.manifest_path = self.media_dir / MANIFEST_FILENAME
         self.manifest_lock = manifest_lock or asyncio.Lock()
-        self._entries: dict[str, dict[str, Any]] = {}
+        self._entries: dict[str, ManifestEntry] = {}
 
     def ensure_dirs(self) -> None:
         """Create the media, clips and gifs directories."""
@@ -71,7 +84,7 @@ class ManifestStore:
         """Return the canonical GIF path for a clip id."""
         return self.gifs_dir / f"{clip_id}.gif"
 
-    def load_sync(self) -> dict[str, dict[str, Any]]:
+    def load_sync(self) -> dict[str, ManifestEntry]:
         """Read the manifest from disk synchronously."""
         try:
             with open(self.manifest_path, encoding="utf-8") as handle:
@@ -84,17 +97,17 @@ class ManifestStore:
             ) from err
         if not isinstance(data, dict):
             raise ManifestError("Manifest must be a JSON object")
-        entries: dict[str, dict[str, Any]] = {}
+        entries: dict[str, ManifestEntry] = {}
         for clip_id, entry in data.items():
             if not isinstance(clip_id, str) or not isinstance(entry, dict):
                 raise ManifestError("Manifest entries must be objects keyed by clip id")
             if not _is_valid_stored_entry(entry) or entry.get("clip_id") != clip_id:
                 _LOGGER.warning("Skipping malformed manifest entry %s", clip_id)
                 continue
-            entries[clip_id] = entry
+            entries[clip_id] = cast(ManifestEntry, entry)
         return entries
 
-    def save_sync(self, entries: Mapping[str, dict[str, Any]] | None = None) -> None:
+    def save_sync(self, entries: Mapping[str, ManifestEntry] | None = None) -> None:
         """Write the manifest atomically using a unique temporary file."""
         self.media_dir.mkdir(parents=True, exist_ok=True)
         payload = self._entries if entries is None else entries
@@ -132,11 +145,6 @@ class ManifestStore:
         async with self.manifest_lock:
             self._entries = await self._async_run_executor(self.load_sync)
 
-    async def async_save(self) -> None:
-        """Persist the manifest in the executor."""
-        async with self.manifest_lock:
-            await self._async_save_locked()
-
     async def _async_save_locked(self) -> None:
         snapshot = copy.deepcopy(self._entries)
         await self._async_run_executor(self.save_sync, snapshot)
@@ -149,7 +157,7 @@ class ManifestStore:
         except (Exception, asyncio.CancelledError) as err:
             _LOGGER.warning("Could not restore manifest after failed save: %s", err)
 
-    async def async_add(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+    async def async_add(self, entry: Mapping[str, Any]) -> ManifestEntry:
         """Add a manifest entry for a clip."""
         clip_id = entry.get("clip_id")
         if not isinstance(clip_id, str) or not clip_id:
@@ -172,7 +180,7 @@ class ManifestStore:
         clip_id: str,
         updates: Mapping[str, Any] | None = None,
         **changes: Any,
-    ) -> dict[str, Any]:
+    ) -> ManifestEntry:
         """Update an existing manifest entry."""
         merged = dict(updates or {})
         merged.update(changes)
@@ -182,7 +190,7 @@ class ManifestStore:
             if clip_id not in self._entries:
                 raise KeyError(clip_id)
             previous = copy.deepcopy(self._entries[clip_id])
-            updated = {**previous, **_normalize_entry(merged)}
+            updated = cast(ManifestEntry, {**previous, **_normalize_entry(merged)})
             updated["clip_id"] = clip_id
             self._entries[clip_id] = updated
             try:
@@ -193,27 +201,13 @@ class ManifestStore:
                 raise
         return copy.deepcopy(updated)
 
-    async def async_remove(self, clip_id: str) -> bool:
-        """Remove a manifest entry and persist the manifest."""
-        async with self.manifest_lock:
-            previous = self._entries.pop(clip_id, None)
-            if previous is None:
-                return False
-            try:
-                await self._async_save_locked()
-            except BaseException:
-                self._entries[clip_id] = previous
-                await self._async_restore_after_failed_save()
-                raise
-        return True
-
-    async def async_get(self, clip_id: str) -> dict[str, Any] | None:
+    async def async_get(self, clip_id: str) -> ManifestEntry | None:
         """Return a copy of a single manifest entry."""
         async with self.manifest_lock:
             entry = self._entries.get(clip_id)
             return copy.deepcopy(entry) if entry is not None else None
 
-    async def async_list(self) -> list[dict[str, Any]]:
+    async def async_list(self) -> list[ManifestEntry]:
         """Return copies of all manifest entries."""
         async with self.manifest_lock:
             return [copy.deepcopy(entry) for entry in self._entries.values()]
@@ -241,7 +235,7 @@ class ManifestStore:
         except OSError as err:
             _LOGGER.warning("Could not delete %s: %s", resolved, err)
 
-    def _remove_entry_files(self, entry: Mapping[str, Any]) -> None:
+    def _remove_entry_files(self, entry: ManifestEntry) -> None:
         for key in ("clip_path", "gif_path"):
             resolved = self._managed_path(entry.get(key))
             if resolved is not None:
@@ -273,12 +267,12 @@ class ManifestStore:
             expired_ids.append(clip_id)
         if not expired_ids and not clip_only_paths:
             return 0
-        removed_entries = {
+        removed_entries: dict[str, ManifestEntry] = {
             clip_id: self._entries.pop(clip_id)
             for clip_id in expired_ids
             if clip_id in self._entries
         }
-        clip_updates = {
+        clip_updates: dict[str, str | None] = {
             clip_id: self._entries[clip_id].get("clip_path")
             for clip_id in clip_only_paths
             if clip_id in self._entries
@@ -319,9 +313,9 @@ def _is_valid_stored_entry(entry: Mapping[str, Any]) -> bool:
     return True
 
 
-def _normalize_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
+def _normalize_entry(entry: Mapping[str, Any]) -> ManifestEntry:
     normalized = dict(entry)
     for key in ("clip_path", "gif_path"):
         if isinstance(normalized.get(key), Path):
             normalized[key] = str(normalized[key])
-    return normalized
+    return cast(ManifestEntry, normalized)

@@ -46,7 +46,7 @@ async def test_ensure_dirs_and_paths(hass, tmp_path: Path) -> None:
     assert store.gifs_dir.is_dir()
 
 
-async def test_add_update_list_remove_and_reload(hass, tmp_path: Path) -> None:
+async def test_add_update_list_and_reload(hass, tmp_path: Path) -> None:
     store = ManifestStore(hass, tmp_path)
     await store.async_ensure_dirs()
     entry = _entry("abc", tmp_path)
@@ -79,9 +79,6 @@ async def test_add_update_list_remove_and_reload(hass, tmp_path: Path) -> None:
     reloaded = ManifestStore(hass, tmp_path)
     await reloaded.async_load()
     assert await reloaded.async_list() == [updated]
-    assert await reloaded.async_remove("abc") is True
-    assert await reloaded.async_remove("abc") is False
-    assert await reloaded.async_list() == []
 
 
 async def test_atomic_save_uses_tmp_and_replace(
@@ -233,27 +230,6 @@ async def test_update_save_failure_rolls_back_in_memory(
     assert await store.async_get("abc") == original
 
 
-async def test_remove_save_failure_restores_entry(
-    hass,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    store = ManifestStore(hass, tmp_path)
-    await store.async_ensure_dirs()
-    original = await store.async_add(_entry("abc", tmp_path))
-
-    def failing_replace(src, dst):
-        raise OSError("replace failed")
-
-    monkeypatch.setattr(storage_module.os, "replace", failing_replace)
-
-    with pytest.raises(OSError):
-        await store.async_remove("abc")
-
-    assert await store.async_get("abc") == original
-    assert await store.async_list() == [original]
-
-
 async def test_cleanup_save_failure_restores_entries(
     hass,
     tmp_path: Path,
@@ -402,18 +378,6 @@ async def test_load_missing_and_corrupt_manifest(hass, tmp_path: Path) -> None:
     (tmp_path / "manifest.json").write_text('{"abc": 1}', encoding="utf-8")
     with pytest.raises(ManifestError):
         await store.async_load()
-
-
-async def test_async_save_persists_current_state(hass, tmp_path: Path) -> None:
-    store = ManifestStore(hass, tmp_path)
-    await store.async_ensure_dirs()
-    await store.async_add(_entry("abc", tmp_path))
-    await store.async_update("abc", {"attached": True})
-
-    await store.async_save()
-
-    on_disk = json.loads(store.manifest_path.read_text(encoding="utf-8"))
-    assert on_disk["abc"]["attached"] is True
 
 
 async def test_add_normalizes_path_objects(hass, tmp_path: Path) -> None:
@@ -666,10 +630,11 @@ async def test_save_failure_ignores_tmp_cleanup_error(
     monkeypatch.setattr(Path, "unlink", failing_unlink)
 
     with pytest.raises(OSError, match="replace failed"):
-        await store.async_save()
+        await store.async_add(_entry("abc", tmp_path))
 
     assert not store.manifest_path.exists()
-    assert len(list(tmp_path.glob("manifest.json.*.tmp"))) == 1
+    assert len(list(tmp_path.glob("manifest.json.*.tmp"))) == 2
+    assert await store.async_list() == []
 
 
 async def test_cleanup_skips_relative_manifest_paths(hass, tmp_path: Path) -> None:
