@@ -54,7 +54,8 @@ class VisionGIFsConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({}),
+            # Home Assistant's schema stub expects probatio; voluptuous is accepted.
+            data_schema=vol.Schema({}),  # type: ignore[arg-type]
         )
 
     @staticmethod
@@ -222,6 +223,7 @@ class VisionGIFsOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="init",
-            data_schema=_form_schema(values),
+            # Home Assistant's schema stub expects probatio; voluptuous is accepted.
+            data_schema=_form_schema(values),  # type: ignore[arg-type]
             errors=errors,
         )

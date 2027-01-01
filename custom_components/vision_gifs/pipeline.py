@@ -184,7 +184,7 @@ class VisionGIFsPipeline:
 
     async def record(
         self,
-        camera_entity: str,
+        camera_entity: Any,
         duration: int | None = None,
     ) -> dict[str, Any]:
         """Record a clip from a camera and convert it to a GIF."""
