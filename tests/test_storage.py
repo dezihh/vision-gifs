@@ -396,6 +396,34 @@ async def test_add_normalizes_path_objects(hass, tmp_path: Path) -> None:
     assert added["gif_path"] == str(tmp_path / "gifs" / "paths.gif")
 
 
+@pytest.mark.parametrize(
+    ("overrides", "remove_key"),
+    [
+        ({"gif_path": ""}, None),
+        ({"gif_path": None}, None),
+        ({"gif_path": 5}, None),
+        ({}, "gif_path"),
+    ],
+)
+async def test_add_rejects_invalid_gif_path(
+    hass,
+    tmp_path: Path,
+    overrides: dict,
+    remove_key: str | None,
+) -> None:
+    store = ManifestStore(hass, tmp_path)
+    await store.async_ensure_dirs()
+    entry = _entry("bad", tmp_path, **overrides)
+    if remove_key is not None:
+        entry.pop(remove_key)
+
+    with pytest.raises(ValueError, match="gif_path"):
+        await store.async_add(entry)
+
+    assert await store.async_list() == []
+    assert not store.manifest_path.exists()
+
+
 async def test_cleanup_expired_removes_only_expired_unattached(
     hass, tmp_path: Path
 ) -> None:
@@ -498,7 +526,7 @@ async def test_cleanup_ignores_unsafe_and_foreign_paths(
             created_at=100.0,
             finished_at=100.0,
             clip_path=str(traversal_path),
-            gif_path="",
+            gif_path=str(store.gif_path("traversal")),
         )
     )
 
@@ -592,7 +620,7 @@ async def test_cleanup_skips_paths_that_fail_resolution(
             created_at=100.0,
             finished_at=100.0,
             clip_path=str(weird),
-            gif_path="",
+            gif_path=str(store.gif_path("weird")),
         )
     )
     real_resolve = Path.resolve

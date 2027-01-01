@@ -163,6 +163,9 @@ class ManifestStore:
         if not isinstance(clip_id, str) or not clip_id:
             raise ValueError("Manifest entry requires a non-empty 'clip_id'")
         stored = _normalize_entry(entry)
+        gif_path = stored.get("gif_path")
+        if not isinstance(gif_path, str) or not gif_path:
+            raise ValueError("Manifest entry requires a non-empty 'gif_path'")
         async with self.manifest_lock:
             if clip_id in self._entries:
                 raise ValueError(f"Manifest entry already exists: {clip_id}")
