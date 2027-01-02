@@ -19,7 +19,7 @@ def test_manifest_has_required_keys() -> None:
     manifest = _load_json(INTEGRATION / "manifest.json")
     assert manifest["domain"] == "vision_gifs"
     assert manifest["name"] == "Vision GIFs"
-    assert manifest["version"] == "1.0.1"
+    assert manifest["version"] == "1.0.2"
     assert manifest["config_flow"] is True
     assert manifest["codeowners"]
     assert manifest["documentation"].startswith("https://")
